@@ -136,3 +136,22 @@ def test_closing_day_is_the_last_day_in_india():
 def test_accounting_role():  # American Express 26014244
     r = assess("Financial Analyst", "• 1-3 years of experience in Legal Entity Controllership, accounting\n• Professional Accounting degree CA/CPA" + PAD)
     assert r["field"] == "other" and r["verdict"] != "yes"
+
+
+# Mistakes found in the first live run, 17 Dec 2026
+@pytest.mark.parametrize("title,desc,verdict,field", [
+    ("Artemis - AI Data Rater Specialist", "An excellent starting point for entry-level candidates.", "yes", "other"),
+    ("KYC Operations Analyst 1", "This is an entry-level position.", "yes", "other"),
+    ("Pitch Bearing Design Engineer", "Minimum 0 to 2 years of relevant engineering experience", "yes", "other"),
+    ("Associate Technical Support Engineer (French/German)", "Our interns and new graduates work on real projects that affect how our business runs.", "maybe", "software"),
+    ("Cyber Risk Analyst I", "Entry-level understanding of Vulnerability Management practices.", "maybe", "software"),
+    ("Operations Engineer", "Minimum educational qualification: University graduate with a bachelor's degree.", "maybe", "software"),
+    ("Corporate Banking, Full Time Analyst, 2027", "You are currently pursuing an MBA from a premier institute.", "no", "data"),
+    ("Wealth Management Analyst : CA Fresher", "", "no", "other"),
+    ("Systems Engr II", "", "no", "software"),
+    ("Mainframe Developer", "You should have strong hands-on experience with COBOL.", "unlikely", "software"),
+    ("Analyst-Data Analytics", "0-4 years of relevant experience in analytical domain.", "yes", "data"),
+])
+def test_first_live_run(title, desc, verdict, field):
+    r = assess(title, desc + PAD if desc else None)
+    assert (r["verdict"], r["field"]) == (verdict, field), r

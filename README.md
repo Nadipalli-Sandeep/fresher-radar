@@ -19,6 +19,7 @@ Your saved and applied jobs stay in your own browser. They are not uploaded, so 
 | --- | --- |
 | Looks eligible | The posting names 2027 graduates, freshers, students or 0 years, or it is an internship or graduate role with nothing against you |
 | Check first | Nothing rules you out, but nothing confirms it, or it asks for about 1 year |
+| Probably needs experience | No number of years is given, but the wording expects experience. Hidden until you tick it |
 | Not shown | 2+ years required, another graduation year, PhD or MBA only, senior title, unpaid, or past its deadline |
 
 - Each label shows the sentence it came from.

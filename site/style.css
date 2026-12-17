@@ -45,6 +45,7 @@ select{height:42px;width:100%;border:1px solid var(--line);border-radius:8px;bac
 .why{margin:10px 0 0;font-size:.94rem}
 .chip{display:inline-block;border-radius:5px;padding:1px 8px;font-weight:600;margin-right:7px;font-size:.9rem}
 .yes{background:var(--yes-bg);color:var(--yes)}.maybe{background:var(--ask-bg);color:var(--ask)}
+.unlikely{background:var(--line);color:var(--ink)}
 .ev{margin:4px 0 0;color:var(--soft);font-size:.92rem;overflow-wrap:anywhere}
 .due{color:var(--new);font-weight:600}
 .act{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin-top:10px}

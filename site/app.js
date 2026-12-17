@@ -69,7 +69,7 @@ function card(j) {
     el("h3", {}, el("a", { href: j.url, target: "_blank", rel: "noopener", textContent: j.title })),
     el("p", { className: "meta", textContent: [KIND[j.kind], j.location, posted ? `Posted ${fmt(posted)}` : j.baseline ? "Posting date not given" : `First seen ${fmt(new Date(j.first_seen))}`, j.pay && payText(j.pay)].filter(Boolean).join(" · ") }),
     due && el("p", { className: "meta due", textContent: left === 0 ? "Closes today" : left === 1 ? "Closes tomorrow" : `Closes ${fmt(due)}` }),
-    el("p", { className: "why" }, el("span", { className: `chip ${j.verdict}`, textContent: j.verdict === "yes" ? "Looks eligible" : "Check first" }), j.reason, (j.flags || []).map(x => ` · ${x}`)),
+    el("p", { className: "why" }, el("span", { className: `chip ${j.verdict}`, textContent: { yes: "Looks eligible", maybe: "Check first", unlikely: "Probably needs experience" }[j.verdict] }), j.reason, (j.flags || []).map(x => ` · ${x}`)),
     quote && el("p", { className: "ev", textContent: `From the posting: “${j.evidence}”` }),
     stale && el("p", { className: "ev", textContent: `Not re-checked since ${fmt(new Date(j.last_seen))}, because the employer's site could not be read.` }),
     el("div", { className: "act" }, el("a", { href: j.url, target: "_blank", rel: "noopener", textContent: "Open application" }), stageSelect(j),
@@ -120,7 +120,7 @@ function buildFilters() {
   city.value = f.city;
   const pay = el("input", { type: "checkbox", checked: f.pay, onchange: e => { f.pay = e.target.checked; save(); } });
   $("#filters").replaceChildren(
-    group("Can you apply?", "verdict", { yes: "Looks eligible", maybe: "Check first" }),
+    group("Can you apply?", "verdict", { yes: "Looks eligible", maybe: "Check first", unlikely: "Probably needs experience" }),
     group("Posted", "days", { 1: "Today", 3: "Last 3 days", 7: "Last 7 days", 30: "Last 30 days", all: "Any time" }, "radio"),
     group("Type", "kind", KIND), group("Field", "field", FIELD), group("Company", "tag", TAG),
     el("fieldset", {}, el("legend", {}, el("label", { htmlFor: "city", textContent: "City" })), city),

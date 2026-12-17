@@ -5,6 +5,7 @@ the evidence instead of asking you to trust a label.
 
 Verdicts
   yes    the posting itself points to students, freshers or your graduation year
+  unlikely  no number of years is given, but the wording expects experience
   maybe  nothing rules you out, but nothing confirms it either (or it asks for about 1 year)
   no     the posting rules you out (2+ years, another batch, PhD only, senior title ...)
 """
@@ -68,7 +69,7 @@ SENIOR_TITLE = re.compile(
     r"experienced|mid[- ]?level|mid[- ]?senior|team[- ]?lead|partner|consultant ii|specialist ii)\b", re.I)
 # "Product Manager Intern" or "Management Trainee" are still student roles.
 LEVEL_TITLE = re.compile(
-    r"(?:\b(?:engineer|developer|scientist|analyst|associate|technician|consultant|researcher|sde|swe|sdet|mts|"
+    r"(?:\b(?:engineer|engr|eng|archt/engr|developer|scientist|analyst|associate|technician|consultant|researcher|sde|swe|sdet|mts|"
     r"designer|specialist|administrator|programmer|tester|qa|support|operations|science|engineering|development)\s*[-,(/]?\s*"
     r"(?:level\s*|l)?(ii|iii|iv|v|vi|[2-9])\b)|\b(?:level|grade|band)\s*(ii|iii|iv|[2-9])\b|\b(?:sde|swe|mts|sdet)[- ]?([2-9])\b", re.I)
 STUDENT_TITLE = re.compile(
@@ -117,9 +118,21 @@ NOT_TECH = re.compile(
     r"actuarial|underwrit\w*|claims|insurance|translator|localization|data entry|data rater|rater|annotator)\b", re.I)
 
 
+# Titles that contain "data", "AI", "analyst" or "engineer" but are not the kind of work meant by those words
+BACK_OFFICE = re.compile(
+    r"\b(data rater|rater|annotat\w+|ai trainers?|quality control specialist|kyc|anti[- ]money|aml|reference data|operations? (?:support )?analyst|"
+    r"client onboard\w*|transaction analyst|payments? processing|clearing|settlement|human capital|middle office|fund accounting|wealth management|"
+    r"asset management|private credit|credit asset|custody|compliance|inventory|reconciliation|financial (?:control|planning|reporting)|impairment|"
+    r"media analyst|data center (?:security|technician|operations)|data entry|"
+    r"bearing|rotor|structur(?:es|al)|retrofit|package design|turbine|welding|piping|hydraulic\w*|aerodynamic\w*|stress engineer|flight physics|"
+    r"quoteless|cost engineer|sales (?:engineer|specialist)|field (?:service|application)|process engineer|quality control)\b", re.I)
+
+
 def job_field(title: str) -> str:
     t = re.sub(r"[_/|]", " ", title)
     t = re.sub(r"talent acquisition", " ", t, flags=re.I)  # Amazon puts the recruiting team in its titles
+    if BACK_OFFICE.search(t):
+        return "other"
     strong_ai = re.search(FIELDS[1][1], t, re.I)
     if re.search(r"\bcyber|\binformation security\b", t, re.I) and not strong_ai:
         return "software"
@@ -162,11 +175,16 @@ HARD_HEAD = re.compile(
     r"what (?:you|we).{0,40}|who you are.{0,20}|skills.{0,30}|about .{0,40}|education.{0,30}|experience.{0,20}|your .{0,40}|key .{0,40}|"
     r"job (?:description|responsibilities|requirements).{0,20}|benefits.{0,30}|additional information))\s*:?$", re.I)
 FRESHER = re.compile(
-    r"\b(?:freshers?|fresh graduates?|recent(?:ly)? graduat\w+|new (?:college )?grad(?:uate)?s?|entry[- ]level|no (?:prior |previous |work |professional )*experience (?:is )?(?:required|needed|necessary)|"
-    r"final[- ]year (?:students?|of)|pre[- ]?placement|campus hir\w+|university (?:hire|hiring|graduates?)|"
+    r"\b(?:freshers?|fresh graduates?|recent(?:ly)? graduat\w+|new (?:college )?grad(?:uate)?s?|entry[- ]level(?! (?:understanding|knowledge|familiarity|experience with))|no (?:prior |previous |work |professional )*experience (?:is )?(?:required|needed|necessary)|"
+    r"final[- ]year (?:students?|of)|pre[- ]?placement|campus hir\w+|university (?:hire|hiring)|"
     r"currently (?:pursuing|enrolled|studying)|pursuing (?:a |an |your |their )?(?:full[- ]time )?(?:bachelor|master|b\.?\s?tech|m\.?\s?tech|b\.?e\b|m\.?s\b|degree|undergraduate|graduate|ph\.?d)|"
     r"(?:enrolled|enrollment) in (?:a |an )?(?:\w+ ){0,3}(?:bachelor|master|degree|university|college|undergraduate|graduate|m\.?tech|b\.?tech)|"
     r"or be expecting to achieve|expect(?:ed|ing) to graduate)\b", re.I)
+BOASTS = re.compile(r"\b(?:our|the|as|these) (?:interns?|new grad\w*|freshers?)|\b(?:mentor|coach|guide|train|supervis|onboard|lead)\w*\b.{0,40}\b(?:interns?|freshers?|graduates?|entry[- ]level)", re.I)
+NEEDS_EXP = re.compile(
+    r"\b(?:proven|extensive|strong|solid|significant|deep|rich|substantial|considerable|prior|relevant|previous|demonstrated|demonstrable|good|in[- ]depth|hands[- ]on)"
+    r"(?: \w+(?:[ -]\w+)?)? (?:experience|expertise|track record)\b|\b(?:several|many|multiple|few) years\b|\bexperienced (?:\w+ ){0,3}(?:engineer|developer|analyst|professional|scientist)|"
+    r"\btrack record\b|\bseasoned\b|\bexperience (?:in|with|of|as|working|building|developing|designing)\b", re.I)
 NO_FRESHER = re.compile(r"\b(?:not (?:for|open to|suitable for)|no|non)\s+freshers?\b|freshers? (?:please )?(?:do not|don't|need not|are not)", re.I)
 
 
@@ -205,6 +223,19 @@ def _experience(text: str):
         return None, None, zero
     years, ev = max(hard, key=lambda x: x[0])
     return years, ev, zero
+
+
+def _required(text: str):
+    """Sentences outside any "preferred" or "nice to have" section."""
+    soft = False
+    for raw in text.split("\n"):
+        head = raw.strip(" \u2022\u00b7*-\t").rstrip(":").strip()
+        if len(head) < 90 and SOFT_HEAD.match(head):
+            soft = True
+        elif len(head) < 70 and HARD_HEAD.match(head):
+            soft = False
+        if not soft:
+            yield from _sentences(raw)
 
 
 def _years_in(s: str):
@@ -335,7 +366,7 @@ def assess(title: str, description: str | None, *, target_year: int = 2027, empl
     # 1. The title alone rules it out
     if re.search(r"\bph\.?\s?d\b|\bpost[- ]?doc\w*", title, re.I) and not re.search(r"\b(ms|master'?s?|m\.?tech|bs|bachelor'?s?)\b", title, re.I):
         return done("no", "For PhD candidates", title)
-    if re.search(r"\bmba\b|\bchartered accountant\b", title, re.I):
+    if re.search(r"\bmba\b|\bchartered accountant\b", title, re.I) or re.search(r"\bCA\b(?!,)", title):
         return done("no", "For MBA or CA candidates", title)
     if not student_title and not INTERNISH.search(title):
         m = SENIOR_TITLE.search(title)
@@ -351,6 +382,10 @@ def assess(title: str, description: str | None, *, target_year: int = 2027, empl
         return done("no", "Unpaid", _clip(next((x for x in _sentences(title + "\n" + text) if re.search(r"unpaid|stipend", x, re.I)), title)))
     if WOMEN_ONLY.search(text) or WOMEN_ONLY.search(title) or re.search(r"\b(women|girls)\b", title, re.I):
         out["flags"].append("Programme for women")
+
+    lang = re.search(r"\b(french|german|italian|spanish|portuguese|japanese|mandarin|chinese|korean|arabic|dutch|russian|polish|turkish)\b", title, re.I)
+    if lang:
+        out["flags"].append(f"Asks for {lang.group(1).title()}")
 
     # 2. Graduation year named in the text
     grad, grad_ev = _grad_years(text, target_year)
@@ -370,6 +405,10 @@ def assess(title: str, description: str | None, *, target_year: int = 2027, empl
         if PHD_ONLY.search(s) and not OTHER_DEGREE.search(re.sub(PHD_ONLY, "", s)) and not SOFT.search(s):
             if not re.search(r"\b(master'?s?|m\.?tech|bachelor'?s?|b\.?tech)\b", text, re.I):
                 return done("no", "For PhD candidates", _clip(s))
+    m = next((s for s in _sentences(text) if re.search(r"\b(?:pursuing|enrolled in|completing|graduating (?:with|from)|candidates? (?:with|from)|must have|final[- ]year(?: of)?)\b.{0,60}\b(?:mba|pgdm)\b", s, re.I)
+              and not OTHER_DEGREE.search(s) and not SOFT.search(s)), None)
+    if m:
+        return done("no", "For MBA or CA candidates", _clip(m))
     m = next((s for s in _sentences(text) if MBA_ONLY.search(s) and re.search(r"\b(required|must|from|pursuing|graduat\w+|qualif\w+)\b", s, re.I)), None)
     if m and not OTHER_DEGREE.search(text) and not re.search(r"\bengineering\b|\bcomputer science\b|any (?:degree|graduate)", text, re.I):
         return done("no", "For MBA or CA candidates", _clip(m))
@@ -394,7 +433,7 @@ def assess(title: str, description: str | None, *, target_year: int = 2027, empl
     if grad is True:
         return done("yes", f"Open to {target_year} graduates", grad_ev)
     if student_title or kind in ("internship", "apprenticeship"):
-        f = next((s for s in _sentences(text) if FRESHER.search(s)), "")
+        f = next((s for s in _sentences(text) if FRESHER.search(s) and not BOASTS.search(s)), "")
         word = {"internship": "Internship", "apprenticeship": "Apprenticeship"}.get(kind, "Graduate or trainee role")
         if years is not None and years >= 1:
             return done("maybe", f"{word}, but asks for about 1 year", exp_ev)
@@ -405,11 +444,16 @@ def assess(title: str, description: str | None, *, target_year: int = 2027, empl
         return done("maybe", f"Asks for about {years:g} year{'s' if years != 1 else ''}", exp_ev)
     if years == 0 or zero_ev:
         return done("yes", "Accepts 0 years of experience", exp_ev or zero_ev)
-    f = next((s for s in _sentences(text) if FRESHER.search(s) and not re.search(r"\b(mentor|coach|guide|train|supervis)\w*\b", s, re.I)), None)
+    f = next((s for s in _sentences(text) if FRESHER.search(s) and not BOASTS.search(s)), None)
     if f:
         return done("yes", "Says freshers or new graduates can apply", _clip(f, FRESHER.search(f).start()))
     if not out["read"]:
         return done("maybe", "Full description not read yet", "")
+    if re.search(r"mid_senior|director|executive", level_hint or "", re.I):
+        return done("unlikely", "Employer marks it mid-senior level", "")
+    need = next((x for x in _required(text) if NEEDS_EXP.search(x) and not SOFT.search(x) and not re.search(r"\b(candidate|user|customer|client|employee|your) experience|intern|academic|coursework|project work", x, re.I)), None)
+    if need:
+        return done("unlikely", "Expects experience but gives no number of years", _clip(need, NEEDS_EXP.search(need).start()))
     if JUNIOR_TITLE.search(title):
         return done("maybe", "Entry-level title, no experience rule stated", title)
     if re.search(r"entry|intern|graduate", level_hint or "", re.I):

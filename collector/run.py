@@ -22,7 +22,8 @@ from .sources import DETAILS, READERS
 ROOT = Path(__file__).parents[1]
 UA = "Mozilla/5.0 (compatible; FresherRadar/1.0; personal job search, checks public careers feeds)"
 TARGET_YEAR = 2027
-LIMITS = {"greenhouse": 12, "ashby": 8, "lever": 6, "smartrecruiters": 8, "workday": 14, "oracle": 8, "eightfold": 2}
+RULES = 3  # raise this when the rules change, so every description is read again
+LIMITS = {"greenhouse": 6, "ashby": 8, "lever": 6, "smartrecruiters": 8, "workday": 12, "oracle": 8, "eightfold": 2}
 RECHECK = timedelta(days=3)      # re-read a description this often, because employers edit them
 KEEP_UNSEEN = timedelta(hours=72)  # if a site can't be read, its jobs stay this long, marked "not re-checked"
 
@@ -45,17 +46,17 @@ class Net:
                                         limits=httpx.Limits(max_connections=80, max_keepalive_connections=40))
 
     async def _go(self, url, body=None, headers=None):
-        for attempt in range(3):
+        for attempt in range(4):
             try:
                 r = await (self.client.post(url, json=body, headers=headers) if body is not None else self.client.get(url, headers=headers))
-                if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
                     wait = r.headers.get("retry-after", "")
                     await asyncio.sleep(min(30, float(wait) if wait.isdigit() else 2 * 3 ** attempt))
                     continue
                 r.raise_for_status()
                 return r
             except (httpx.TransportError, httpx.TimeoutException):
-                if attempt == 2:
+                if attempt == 3:
                     raise
                 await asyncio.sleep(2 * 3 ** attempt)
 
@@ -74,6 +75,10 @@ def words(s):
     return set(re.findall(r"[a-z0-9]+", s.lower())) - {"the", "inc", "llc", "ltd", "limited", "private", "pvt", "india", "group", "careers", "technologies", "company", "corp", "and", "of"}
 
 
+def pretty(name):
+    return re.sub(r"[-_]+", " ", name).title() if name == name.lower() else name
+
+
 def same_employer(expected, actual):
     if not actual:
         return True
@@ -90,7 +95,7 @@ def careers_link(c):
             "oracle": f"https://{c.get('host')}/hcmUI/CandidateExperience/en/sites/{c.get('site')}/jobs?location=India",
             "eightfold": f"https://{c.get('host')}/careers?location=India", "amazon": "https://www.amazon.jobs/en/search?loc_query=India",
             "google": "https://www.google.com/about/careers/applications/jobs/results/?location=India", "uber": "https://www.uber.com/in/en/careers/list/?location=IND",
-            "apple": "https://jobs.apple.com/en-in/search?location=india-INDC", "atlassian": "https://www.atlassian.com/company/careers/all-jobs"}.get(c["ats"], "")
+            "apple": "https://jobs.apple.com/en-in/search?location=india-INDC", "rippling": f"https://ats.rippling.com/{s}/jobs"}.get(c["ats"], "")
 
 
 def due(c, info, t):
@@ -108,7 +113,7 @@ def due(c, info, t):
     return t - last >= timedelta(hours=gap - 0.3)
 
 
-async def run(companies, state, net, minutes=40, max_details=3000):
+async def run(companies, state, net, minutes=40, max_details=15000):
     t0, t = time.monotonic(), now()
     left = lambda: minutes * 60 - (time.monotonic() - t0)  # noqa: E731
     info, jobs = state.setdefault("companies", {}), state.setdefault("jobs", {})
@@ -134,7 +139,7 @@ async def run(companies, state, net, minutes=40, max_details=3000):
         rec.update(ok=stamp(), india=len(rows), fails=0)
         rec.pop("error", None)
         own = next((r["employer"] for r in rows if r["employer"]), None)
-        rec["name"] = own or rec.get("name")
+        rec["name"] = own or rec.get("name") or pretty(c["name"])
         rec["mismatch"] = not same_employer(c["name"], own)
         found[k] = (c, rows)
         if whole:
@@ -155,7 +160,7 @@ async def run(companies, state, net, minutes=40, max_details=3000):
                 continue
             j = old or {"id": jid, "first_seen": stamp(), **({"baseline": True} if first_run or not info[k].get("seen_before") else {})}
             j.update(title=r["title"], url=r["url"] if not old else j.get("url") or r["url"], src=k, last_seen=stamp(),
-                     company=c["name"] if c["tier"] == 1 and not bad else (info[k].get("name") or c["name"]),
+                     company=c["name"] if c["tier"] == 1 and not bad else (info[k].get("name") or pretty(c["name"])),
                      tags=c["tags"] if not bad else [], tier=c["tier"])
             if not old or not j.get("location"):
                 j["location"] = r["location"]
@@ -166,7 +171,7 @@ async def run(companies, state, net, minutes=40, max_details=3000):
             jobs[jid] = j
             if r["desc"]:
                 judge(j, r["desc"])
-            elif r["detail"] and (not j.get("read_at") or t - when(j["read_at"]) > RECHECK or j.get("title_read") != r["title"]):
+            elif r["detail"] and (not j.get("read_at") or t - when(j["read_at"]) > RECHECK or j.get("title_read") != r["title"] or j.get("rules") != RULES):
                 need.append((c, j, r))
                 if "verdict" not in j:
                     judge(j, None)
@@ -187,7 +192,7 @@ async def run(companies, state, net, minutes=40, max_details=3000):
                 d = await asyncio.wait_for(DETAILS[c["ats"]](r, net), 90)
             except Exception as e:  # noqa: BLE001
                 stats["detail_errors"] += 1
-                if getattr(getattr(e, "response", None), "status_code", None) in (404, 410):
+                if getattr(getattr(e, "response", None), "status_code", None) in (404, 410):  # taken down since the list was read
                     jobs.pop(j["id"], None)
                 return
         stats["details"] += 1
@@ -202,15 +207,16 @@ async def run(companies, state, net, minutes=40, max_details=3000):
         j["_type"] = d.get("type") or j.get("_type")
         if d.get("desc"):
             judge(j, d["desc"])
-            j["title_read"] = r["title"]
+            j["title_read"], j["rules"] = r["title"], RULES
 
     await asyncio.gather(*(read(*x) for x in need[:max_details]))
 
     # Close what is gone. Only a full, successful read of the employer's list can close a job.
     closed = 0
+    known = {company_key(c) for c in companies}
     today = now().astimezone(IST).strftime("%Y-%m-%d")
     for jid, j in list(jobs.items()):
-        gone = j["src"] in complete and jid not in seen
+        gone = j["src"] not in known or j["src"] in complete and jid not in seen
         stale = t - when(j["last_seen"]) > KEEP_UNSEEN
         late = j.get("deadline") and j["deadline"][:10] < today
         if gone or stale or late or j.get("verdict") == "no" and stale:

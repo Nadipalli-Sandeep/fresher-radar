@@ -1,5 +1,8 @@
 [
  {"name": "Meta", "url": "https://www.metacareers.com/jobs", "tags": ["big", "pay"]},
+ {"name": "Uber", "url": "https://www.uber.com/in/en/careers/", "tags": ["big", "pay", "product"]},
+ {"name": "Atlassian", "url": "https://www.atlassian.com/company/careers/all-jobs", "tags": ["big", "pay", "product"]},
+ {"name": "Netflix", "url": "https://explore.jobs.netflix.net/careers?location=India", "tags": ["big", "pay"]},
  {"name": "D. E. Shaw India", "url": "https://www.deshawindia.com/careers", "tags": ["quant", "pay"]},
  {"name": "Quadeye", "url": "https://www.quadeye.com", "tags": ["quant", "pay", "india"]},
  {"name": "NK Securities Research", "url": "https://nksecuritiesresearch.com", "tags": ["quant", "pay", "india"]},
@@ -12,5 +15,7 @@
  {"name": "Postman", "url": "https://www.postman.com/company/careers", "tags": ["india", "product", "pay"]},
  {"name": "BrowserStack", "url": "https://www.browserstack.com/careers", "tags": ["india", "product"]},
  {"name": "Domyn", "url": "https://jobs.deel.com/domyn-spa", "tags": ["ai", "startup", "research"]},
- {"name": "Y Combinator startups", "url": "https://www.ycombinator.com/jobs", "tags": ["startup", "ai"]}
+ {"name": "Y Combinator startups", "url": "https://www.ycombinator.com/jobs", "tags": ["startup", "ai"]},
+ {"name": "Mistral AI", "url": "https://mistral.ai/careers", "tags": ["ai", "pay", "research"]},
+ {"name": "Abnormal AI", "url": "https://abnormal.ai/careers", "tags": ["ai", "product", "pay"]}
 ]

@@ -24,9 +24,15 @@ def job(key, title, location, url, posted=None, desc=None, detail=None, employer
 # ------------------------------------------------------------------ Greenhouse
 async def greenhouse(c, net):
     d = await net.json(f"https://boards-api.greenhouse.io/v1/boards/{c['slug']}/jobs")
+    if c.get("tier") == 1 and d["jobs"] and not any(in_india((j.get("location") or {}).get("name") or "") for j in d["jobs"]):
+        # Some employers write only "Hybrid" here and keep the city under "offices" (Cloudflare does)
+        d = await net.json(f"https://boards-api.greenhouse.io/v1/boards/{c['slug']}/jobs?content=true")
     out = []
     for j in d["jobs"]:
         loc = (j.get("location") or {}).get("name") or ""
+        if not in_india(loc):
+            here = [o.get("location") or o.get("name") or "" for o in j.get("offices") or [] if in_india(o.get("location") or "") or in_india(o.get("name") or "")]
+            loc = "; ".join(here[:4]) or loc
         if in_india(loc):
             out.append(job(j["id"], j["title"], loc, j["absolute_url"], j.get("first_published"), employer=j.get("company_name"),
                            detail=f"https://boards-api.greenhouse.io/v1/boards/{c['slug']}/jobs/{j['id']}", deadline=j.get("application_deadline")))
@@ -289,24 +295,7 @@ async def google_detail(j, net):
     return {"desc": m.group(0), "location": "; ".join(list(dict.fromkeys(cities))[:4]) or "India"}
 
 
-# ------------------------------------------------------------------ Uber, Apple, Atlassian
-async def uber(c, net):
-    out, page = [], 0
-    while page < 10:
-        d = await net.json("https://www.uber.com/api/loadSearchJobsResults?localeCode=en", headers={"x-csrf-token": "x"},
-                           body={"limit": 100, "page": page, "params": {"location": [{"country": "IND"}]}})
-        rows = (d.get("data") or {}).get("results") or []
-        for j in rows:
-            locs = [f"{x.get('city')}, {x.get('countryName')}" for x in j.get("allLocations") or [j.get("location") or {}]]
-            here = [x for x in locs if in_india(x)]
-            if here:
-                out.append(job(j["id"], j["title"], "; ".join(here), f"https://www.uber.com/global/en/careers/list/{j['id']}/", j.get("creationDate"), j.get("description")))
-        if len(rows) < 100:
-            return out, True
-        page += 1
-    return out, False
-
-
+# ------------------------------------------------------------------ Apple and Rippling
 async def apple(c, net):
     out, seen, page = [], set(), 1
     while page <= 30:
@@ -334,22 +323,23 @@ async def apple_detail(j, net):
     return {"desc": m.group(0)[:12000]} if m else {}
 
 
-async def atlassian(c, net):
-    d = await net.json("https://www.atlassian.com/endpoint/careers/listings")
-    rows = d if isinstance(d, list) else d.get("jobs") or d.get("listings") or []
-    if not rows:
-        raise ValueError("no listings returned")
-    out = []
+async def rippling(c, net):
+    rows, out = await net.json(f"https://api.rippling.com/platform/api/ats/v1/board/{c['slug']}/jobs"), []
     for j in rows:
-        locs = j.get("locations") or []
-        here = [x for x in (locs if isinstance(locs, list) else [locs]) if in_india(str(x))]
-        if here:
-            out.append(job(j["id"], j["title"], "; ".join(here[:4]), f"https://www.atlassian.com/company/careers/details/{j['id']}",
-                           desc="\n".join(str(j.get(k) or "") for k in ("overview", "responsibilities", "qualifications"))))
+        loc = (j.get("workLocation") or {}).get("label") or ""
+        if in_india(loc):
+            out.append(job(j["uuid"], j["name"], loc, j.get("url") or f"https://ats.rippling.com/{c['slug']}/jobs/{j['uuid']}",
+                           detail=f"https://api.rippling.com/platform/api/ats/v1/board/{c['slug']}/jobs/{j['uuid']}"))
     return out, True
 
 
+async def rippling_detail(j, net):
+    d = await net.json(j["detail"])
+    t = d.get("description") or {}
+    return {"desc": "\n".join(t.get(k) or "" for k in ("role", "company")) if isinstance(t, dict) else str(t), "posted": iso_day(d.get("createdOn"))}
+
+
 READERS = {"greenhouse": greenhouse, "lever": lever, "lever-eu": lever, "ashby": ashby, "smartrecruiters": smartrecruiters, "workday": workday,
-           "oracle": oracle, "eightfold": eightfold, "amazon": amazon, "google": google, "uber": uber, "apple": apple, "atlassian": atlassian}
+           "oracle": oracle, "eightfold": eightfold, "amazon": amazon, "google": google, "rippling": rippling, "apple": apple}
 DETAILS = {"greenhouse": greenhouse_detail, "smartrecruiters": smartrecruiters_detail, "workday": workday_detail, "oracle": oracle_detail,
-           "eightfold": eightfold_detail, "google": google_detail, "apple": apple_detail}
+           "eightfold": eightfold_detail, "google": google_detail, "apple": apple_detail, "rippling": rippling_detail}
