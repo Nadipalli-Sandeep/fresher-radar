@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fresher Radar</title>
+<meta name="description" content="Openings in India for 2027 graduates, read from employers' own careers sites.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23123f6b'/%3E%3Cpath d='M7 23a13 13 0 0 1 18 0M11 19a7.5 7.5 0 0 1 10 0' stroke='%23fff' stroke-width='2.6' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='23' r='2.4' fill='%23ffc24b'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="brand"><h1>Fresher Radar</h1><p id="status" role="status">Loading the latest check…</p></div>
+    <nav aria-label="Sections">
+      <button data-tab="jobs" aria-current="page">Openings</button>
+      <button data-tab="mine">My applications <span id="mineCount"></span></button>
+      <button data-tab="companies">Companies</button>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <section id="jobs">
+    <div class="search">
+      <label class="sr" for="q">Search title, company, skill or city</label>
+      <input id="q" type="search" placeholder="Search title, company, skill or city" autocomplete="off">
+      <button id="filterBtn" aria-expanded="false" aria-controls="filters">Filters <span id="filterCount"></span></button>
+    </div>
+    <div class="cols">
+      <form id="filters" aria-label="Filters"></form>
+      <div class="results">
+        <div class="bar"><p id="count" role="status"></p><button id="reset" hidden>Clear filters</button></div>
+        <div id="list"></div>
+        <button id="more" hidden>Show more</button>
+      </div>
+    </div>
+  </section>
+  <section id="mine" hidden><div id="mineList"></div></section>
+  <section id="companies" hidden><div id="coList"></div></section>
+</main>
+<footer class="wrap"><p>Every opening links to the employer's own careers site. Always confirm eligibility and the deadline there before you apply. “High-paying” and other company groups are personal judgement, not published data.</p></footer>
+<script src="app.js"></script>
+</body>
+</html>

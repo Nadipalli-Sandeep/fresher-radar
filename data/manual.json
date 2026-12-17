@@ -1,0 +1,16 @@
+[
+ {"name": "Meta", "url": "https://www.metacareers.com/jobs", "tags": ["big", "pay"]},
+ {"name": "D. E. Shaw India", "url": "https://www.deshawindia.com/careers", "tags": ["quant", "pay"]},
+ {"name": "Quadeye", "url": "https://www.quadeye.com", "tags": ["quant", "pay", "india"]},
+ {"name": "NK Securities Research", "url": "https://nksecuritiesresearch.com", "tags": ["quant", "pay", "india"]},
+ {"name": "Citadel / Citadel Securities", "url": "https://www.citadelsecurities.com/careers", "tags": ["quant", "pay"]},
+ {"name": "Two Sigma", "url": "https://careers.twosigma.com", "tags": ["quant", "pay"]},
+ {"name": "LinkedIn", "url": "https://careers.linkedin.com", "tags": ["big", "pay", "product"]},
+ {"name": "Flipkart", "url": "https://www.flipkartcareers.com", "tags": ["india", "product", "pay"]},
+ {"name": "Swiggy", "url": "https://careers.swiggy.com", "tags": ["india", "startup", "product"]},
+ {"name": "Zoho", "url": "https://www.zoho.com/careers", "tags": ["india", "product"]},
+ {"name": "Postman", "url": "https://www.postman.com/company/careers", "tags": ["india", "product", "pay"]},
+ {"name": "BrowserStack", "url": "https://www.browserstack.com/careers", "tags": ["india", "product"]},
+ {"name": "Domyn", "url": "https://jobs.deel.com/domyn-spa", "tags": ["ai", "startup", "research"]},
+ {"name": "Y Combinator startups", "url": "https://www.ycombinator.com/jobs", "tags": ["startup", "ai"]}
+]

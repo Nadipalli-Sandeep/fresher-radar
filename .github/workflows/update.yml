@@ -1,0 +1,61 @@
+name: Check careers sites
+
+on:
+  schedule:
+    - cron: "23 * * * *"   # every hour; GitHub may start it a few minutes late
+  workflow_dispatch:        # the "Run workflow" button
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q httpx pytest
+      - name: Test the rules
+        run: python -m pytest -q tests
+      - name: Load what earlier checks found
+        run: |
+          if git fetch -q --depth 1 origin data; then git show FETCH_HEAD:state.json.gz | gunzip > state.json; else echo "First run"; fi
+      - name: Check the companies
+        id: check
+        run: python -m collector.run --minutes 40 2>&1 | tee run.log; exit ${PIPESTATUS[0]}
+        continue-on-error: true
+      - name: Remember the results
+        run: |
+          test -s state.json
+          gzip -9 -c state.json > /tmp/state.json.gz
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan data-new
+          git rm -rfq --cached .
+          cp /tmp/state.json.gz state.json.gz
+          git add -f state.json.gz
+          git commit -qm "Results of the latest check"
+          git push -qf origin data-new:data
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: Report a failed check
+        if: steps.check.outcome == 'failure'
+        run: tail -5 run.log; exit 1

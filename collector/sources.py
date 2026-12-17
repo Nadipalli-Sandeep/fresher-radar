@@ -1,0 +1,355 @@
+"""One reader per hiring system. Each talks to the employer's own careers feed.
+
+A reader returns (jobs, complete). `complete` is True only when the whole India
+list was read, because only then does a missing job mean the job was closed.
+Job dict: key, title, location, url, posted, desc, detail, employer, type, deadline, level
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+
+from .eligibility import closing_day, in_india, iso_day, to_text
+
+INDIA_WD = "c4f78be1a8f14da0ab49ce1162348a5e"  # Workday uses one id for India on every employer's site
+
+
+def job(key, title, location, url, posted=None, desc=None, detail=None, employer=None, type="", deadline=None, level=""):
+    return {"key": str(key), "title": re.sub(r"\s+", " ", html.unescape(title or "")).strip(), "location": (location or "").strip(" ,;"),
+            "url": url, "posted": iso_day(posted), "desc": desc, "detail": detail, "employer": (employer or "").strip() or None,
+            "type": type or "", "deadline": closing_day(deadline), "level": level or ""}
+
+
+# ------------------------------------------------------------------ Greenhouse
+async def greenhouse(c, net):
+    d = await net.json(f"https://boards-api.greenhouse.io/v1/boards/{c['slug']}/jobs")
+    out = []
+    for j in d["jobs"]:
+        loc = (j.get("location") or {}).get("name") or ""
+        if in_india(loc):
+            out.append(job(j["id"], j["title"], loc, j["absolute_url"], j.get("first_published"), employer=j.get("company_name"),
+                           detail=f"https://boards-api.greenhouse.io/v1/boards/{c['slug']}/jobs/{j['id']}", deadline=j.get("application_deadline")))
+    return out, True
+
+
+async def greenhouse_detail(j, net):
+    d = await net.json(j["detail"])
+    return {"desc": d.get("content"), "posted": iso_day(d.get("first_published")), "deadline": closing_day(d.get("application_deadline"))}
+
+
+# ------------------------------------------------------------------ Lever
+async def lever(c, net):
+    host = "api.eu.lever.co" if c["ats"] == "lever-eu" else "api.lever.co"
+    out, skip = [], 0
+    while True:
+        rows = await net.json(f"https://{host}/v0/postings/{c['slug']}?mode=json&limit=100&skip={skip}")
+        for j in rows:
+            cat = j.get("categories") or {}
+            locs = cat.get("allLocations") or [cat.get("location") or ""]
+            here = [x for x in locs if in_india(x)]
+            if here or j.get("country") == "IN":
+                body = [j.get("descriptionPlain") or ""]
+                for part in j.get("lists") or []:
+                    body += [part.get("text") or "", to_text(part.get("content"))]
+                body.append(j.get("additionalPlain") or "")
+                out.append(job(j["id"], j["text"], "; ".join(here or locs), j["hostedUrl"], j.get("createdAt"), "\n".join(body), type=cat.get("commitment") or ""))
+        if len(rows) < 100:
+            return out, True
+        skip += 100
+
+
+# ------------------------------------------------------------------ Ashby
+async def ashby(c, net):
+    d = await net.json(f"https://api.ashbyhq.com/posting-api/job-board/{c['slug']}?includeCompensation=true")
+    out = []
+    for j in d["jobs"]:
+        if j.get("isListed") is False:
+            continue
+        places = [(j.get("location"), j.get("address"))] + [(x.get("location"), x.get("address")) for x in j.get("secondaryLocations") or []]
+        here = [n for n, a in places if in_india(n or "", ((a or {}).get("postalAddress") or {}).get("addressCountry"))]
+        if here:
+            pay = (j.get("compensation") or {}).get("compensationTierSummary") or ""
+            out.append(job(j.get("id") or j["jobUrl"].rstrip("/").split("/")[-1], j["title"], "; ".join(dict.fromkeys(x or "" for x in here)), j["jobUrl"],
+                           j.get("publishedAt"), (j.get("descriptionPlain") or j.get("descriptionHtml") or "") + (f"\nSalary: {pay}" if pay else ""),
+                           type=j.get("employmentType") or ""))
+    return out, True
+
+
+# ------------------------------------------------------------------ SmartRecruiters
+async def smartrecruiters(c, net):
+    base, out, off = f"https://api.smartrecruiters.com/v1/companies/{c['slug']}/postings", [], 0
+    while True:
+        d = await net.json(f"{base}?country=in&limit=100&offset={off}")
+        for j in d["content"]:
+            co, loc = j.get("company") or {}, j.get("location") or {}
+            url = f"https://jobs.smartrecruiters.com/{co.get('identifier') or c['slug']}/{j['id']}"
+            out.append(job(j["id"], j["name"], re.sub(r",\s*,", ",", loc.get("fullLocation") or loc.get("city") or "India"), url, j.get("releasedDate"),
+                           employer=co.get("name"), detail=f"{base}/{j['id']}", type=(j.get("typeOfEmployment") or {}).get("label") or "",
+                           level=(j.get("experienceLevel") or {}).get("id") or ""))
+        off += 100
+        if off >= d.get("totalFound", 0) or not d["content"]:
+            return out, True
+        if off >= 2000:
+            return out, False
+
+
+async def smartrecruiters_detail(j, net):
+    d = await net.json(j["detail"])
+    s = (d.get("jobAd") or {}).get("sections") or {}
+    if d.get("active") is False:
+        return {"closed": True}
+    return {"desc": "\n".join((s.get(k) or {}).get("text") or "" for k in ("jobDescription", "qualifications", "additionalInformation"))}
+
+
+# ------------------------------------------------------------------ Workday
+def _wd(c):
+    if c.get("host"):
+        return (f"https://{c['host']}/wday/cxs/{c['slug']}/{c['site']}", f"https://{c['host']}/recruiting/{c['slug']}/{c['site']}")
+    h = f"https://{c['slug']}.{c['wd']}.myworkdayjobs.com"
+    return f"{h}/wday/cxs/{c['slug']}/{c['site']}", f"{h}/{c['site']}"
+
+
+def _find_india(facets, parent=None):
+    """Find which filter on this employer's site means 'country = India'."""
+    for f in facets or []:
+        name = f.get("facetParameter") or parent
+        for v in f.get("values") or []:
+            if v.get("id") == INDIA_WD and "ountry" in (v.get("facetParameter") or name or ""):
+                return (v.get("facetParameter") or name), [INDIA_WD]
+            if v.get("values") or v.get("facetParameter"):
+                hit = _find_india([v], name)
+                if hit:
+                    return hit
+        for v in f.get("values") or []:
+            if v.get("id") == INDIA_WD:
+                return name, [INDIA_WD]
+    # no country filter: collect the Indian cities in the location filter instead
+    ids, param = [], None
+    for f in facets or []:
+        name = f.get("facetParameter") or parent
+        for v in f.get("values") or []:
+            if v.get("id") and not v.get("values") and "ocation" in (name or "") and in_india(v.get("descriptor") or ""):
+                ids.append(v["id"])
+                param = name
+    return (param, ids) if ids else None
+
+
+def _wd_posted(text):
+    from datetime import datetime, timedelta, timezone
+    t = (text or "").lower()
+    n = 0 if "today" in t else 1 if "yesterday" in t else None
+    m = re.search(r"(\d+)(\+?) days? ago", t)
+    if m and not m.group(2):
+        n = int(m.group(1))
+    return (datetime.now(timezone.utc) - timedelta(days=n)).strftime("%Y-%m-%d") if n is not None else None
+
+
+async def workday(c, net):
+    api, web = _wd(c)
+    first = await net.json(f"{api}/jobs", body={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": ""})
+    hit = _find_india(first.get("facets"))
+    if not hit:
+        # The filter lists every country with openings, so no India entry means no India jobs.
+        rows = [p for p in first.get("jobPostings", []) if in_india(p.get("locationsText") or "")]
+        return [_wd_job(p, api, web) for p in rows], not rows
+    out, seen, off, total = [], set(), 0, None
+    while True:
+        d = await net.json(f"{api}/jobs", body={"appliedFacets": {hit[0]: hit[1]}, "limit": 20, "offset": off, "searchText": ""})
+        total = total or d.get("total") or 0
+        rows = d.get("jobPostings") or []
+        for p in rows:
+            if p.get("externalPath") and p["externalPath"] not in seen:
+                seen.add(p["externalPath"])
+                out.append(_wd_job(p, api, web))
+        off += 20
+        if not rows or off >= total:
+            return out, len(out) >= total
+        if off >= 1000:
+            return out, False
+
+
+def _wd_job(p, api, web):
+    path = p.get("externalPath") or ""
+    loc = p.get("locationsText") or ""
+    return job(path.rsplit("_", 1)[-1] if "_" in path else path, p.get("title"), loc if not re.match(r"\d+ locations", loc, re.I) else f"India ({loc.lower()})",
+               web + path, _wd_posted(p.get("postedOn")), detail=api + path)
+
+
+async def workday_detail(j, net):
+    i = (await net.json(j["detail"])).get("jobPostingInfo") or {}
+    if i.get("posted") is False or i.get("canApply") is False:
+        return {"closed": True}
+    locs = [x for x in [i.get("location")] + (i.get("additionalLocations") or []) if x]
+    here = [x for x in locs if in_india(x)] or locs
+    return {"desc": i.get("jobDescription"), "posted": iso_day(i.get("startDate")), "deadline": closing_day(i.get("endDate")),
+            "location": "; ".join(here[:4]), "type": i.get("timeType") or "", "url": i.get("externalUrl")}
+
+
+# ------------------------------------------------------------------ Oracle
+async def oracle(c, net):
+    base = f"https://{c['host']}/hcmRestApi/resources/latest"
+    web = f"https://{c['host']}/hcmUI/CandidateExperience/en/sites/{c['site']}/job"
+    out, off = [], 0
+    while True:
+        d = await net.json(f"{base}/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations"
+                           f"&finder=findReqs;siteNumber={c['site']},limit=100,offset={off},sortBy=POSTING_DATES_DESC,location=India")
+        it = (d.get("items") or [{}])[0]
+        rows = it.get("requisitionList") or []
+        for r in rows:
+            sec = r.get("secondaryLocations") or []
+            if in_india(r.get("PrimaryLocation") or "", r.get("PrimaryLocationCountry")) or any(x.get("CountryCode") == "IN" or in_india(x.get("Name") or "") for x in sec):
+                locs = [r.get("PrimaryLocation") or ""] + [x.get("Name") or "" for x in sec]
+                out.append(job(r["Id"], r["Title"], "; ".join([x for x in locs if in_india(x)][:4]) or locs[0], f"{web}/{r['Id']}", r.get("PostedDate"),
+                               detail=f"{base}/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=%22{r['Id']}%22,siteNumber={c['site']}",
+                               deadline=r.get("PostingEndDate")))
+        off += 100
+        if len(rows) < 100 or off >= (it.get("TotalJobsCount") or 0):
+            return out, True
+        if off >= 1000:
+            return out, False
+
+
+async def oracle_detail(j, net):
+    it = ((await net.json(j["detail"])).get("items") or [None])[0]
+    if not it:
+        return {"closed": True}
+    return {"desc": "\n".join(it.get(k) or "" for k in ("ExternalDescriptionStr", "ExternalResponsibilitiesStr", "ExternalQualificationsStr")),
+            "posted": iso_day(it.get("ExternalPostedStartDate")), "deadline": closing_day(it.get("ExternalPostedEndDate"))}
+
+
+# ------------------------------------------------------------------ Eightfold (Microsoft, Qualcomm, Netflix ...)
+async def eightfold(c, net):
+    h, out, start, count = f"https://{c['host']}", [], 0, None
+    while True:
+        d = (await net.json(f"{h}/api/pcsx/search?domain={c['domain']}&query=&location=India&start={start}&sort_by=timestamp"))["data"]
+        rows, count = d.get("positions") or [], d.get("count") or 0
+        for p in rows:
+            std, locs = p.get("standardizedLocations") or [], p.get("locations") or []
+            if any(x == "IN" or x.endswith(", IN") and x.count(",") >= 2 for x in std) or any(in_india(x) for x in locs):
+                out.append(job(p["id"], p["name"], "; ".join([x for x in locs if in_india(x)][:4]), h + p["positionUrl"], p.get("postedTs"),
+                               detail=f"{h}/api/pcsx/position_details?position_id={p['id']}&domain={c['domain']}&hl=en"))
+        start += len(rows)
+        if not rows or start >= count:
+            return out, True
+        if start >= 500:
+            return out, False
+
+
+async def eightfold_detail(j, net):
+    d = (await net.json(j["detail"])).get("data") or {}
+    return {"desc": d.get("jobDescription") or d.get("job_description")}
+
+
+# ------------------------------------------------------------------ Amazon
+async def amazon(c, net):
+    out, off = [], 0
+    while True:
+        d = await net.json(f"https://www.amazon.jobs/en/search.json?normalized_country_code%5B%5D=IND&sort=recent&result_limit=100&offset={off}")
+        rows = d.get("jobs") or []
+        for j in rows:
+            locs = [json.loads(x).get("normalizedCityName") or "" for x in j.get("locations") or [] if isinstance(x, str) and x.startswith("{")]
+            out.append(job(j["id_icims"], j["title"], ", ".join(dict.fromkeys(x for x in locs if x)) or j.get("normalized_location"), "https://www.amazon.jobs" + j["job_path"],
+                           j.get("posted_date"), "\n".join(["Basic qualifications", j.get("basic_qualifications") or "", "About the role", j.get("description") or "",
+                                                            "Preferred qualifications", j.get("preferred_qualifications") or ""])))
+        off += 100
+        if len(rows) < 100 or off >= d.get("hits", 0):
+            return out, True
+        if off >= 3000:
+            return out, False
+
+
+# ------------------------------------------------------------------ Google (reads the public results pages)
+async def google(c, net):
+    base = "https://www.google.com/about/careers/applications/"
+    out, seen, page = [], set(), 1
+    while page <= 25:
+        t = await net.text(f"{base}jobs/results/?location=India&sort_by=date&target_level=EARLY&target_level=INTERN_AND_APPRENTICE&page={page}")
+        found = re.findall(r'href="(?:\./|/about/careers/applications/)?jobs/results/(\d+)-([\w-]+)[^"]*"[^>]*?aria-label="Learn more about ([^"]+)"', t) or \
+            [(b, s, a) for a, b, s in re.findall(r'aria-label="Learn more about ([^"]+)"[^>]*?href="(?:\./|/about/careers/applications/)?jobs/results/(\d+)-([\w-]+)', t)]
+        new = [f for f in found if f[0] not in seen]
+        if not new:
+            if page == 1 and "Jobs search results" not in t:
+                raise ValueError("page layout changed")
+            return out, True
+        for i, slug, title in new:
+            seen.add(i)
+            u = f"{base}jobs/results/{i}-{slug}"
+            out.append(job(i, title, "India", u, detail=u))
+        page += 1
+    return out, False
+
+
+async def google_detail(j, net):
+    t = await net.text(j["detail"])
+    m = re.search(r"(?is)Minimum qualifications.*?(?=Information collected and processed|Google is proud to be an equal)", t)
+    if not m:
+        return {"closed": True} if re.search(r"job (?:not found|is no longer)|no longer accepting", t, re.I) else {}
+    cities = re.findall(r"([A-Z][A-Za-z ]+, [A-Z][A-Za-z ]+, India)", html.unescape(t))
+    return {"desc": m.group(0), "location": "; ".join(list(dict.fromkeys(cities))[:4]) or "India"}
+
+
+# ------------------------------------------------------------------ Uber, Apple, Atlassian
+async def uber(c, net):
+    out, page = [], 0
+    while page < 10:
+        d = await net.json("https://www.uber.com/api/loadSearchJobsResults?localeCode=en", headers={"x-csrf-token": "x"},
+                           body={"limit": 100, "page": page, "params": {"location": [{"country": "IND"}]}})
+        rows = (d.get("data") or {}).get("results") or []
+        for j in rows:
+            locs = [f"{x.get('city')}, {x.get('countryName')}" for x in j.get("allLocations") or [j.get("location") or {}]]
+            here = [x for x in locs if in_india(x)]
+            if here:
+                out.append(job(j["id"], j["title"], "; ".join(here), f"https://www.uber.com/global/en/careers/list/{j['id']}/", j.get("creationDate"), j.get("description")))
+        if len(rows) < 100:
+            return out, True
+        page += 1
+    return out, False
+
+
+async def apple(c, net):
+    out, seen, page = [], set(), 1
+    while page <= 30:
+        t = await net.text(f"https://jobs.apple.com/en-in/search?location=india-INDC&sort=newest&page={page}")
+        m = re.search(r'__staticRouterHydrationData\s*=\s*JSON\.parse\("(.*?)"\);', t, re.S)
+        if not m:
+            raise ValueError("page layout changed")
+        s = (json.loads(json.loads('"' + m.group(1) + '"')).get("loaderData") or {}).get("search") or {}
+        rows = [r for r in s.get("searchResults") or [] if r.get("positionId") not in seen]
+        if not rows:
+            return out, True
+        for r in rows:
+            seen.add(r["positionId"])
+            locs = r.get("locations") or []
+            if any(in_india(x.get("name") or "", x.get("countryName")) for x in locs):
+                u = f"https://jobs.apple.com/en-in/details/{r['positionId']}/{r.get('transformedPostingTitle') or ''}"
+                out.append(job(r["positionId"], r["postingTitle"], "; ".join(x.get("name") or "" for x in locs), u, r.get("postDateInGMT") or r.get("postingDate"), detail=u))
+        page += 1
+    return out, False
+
+
+async def apple_detail(j, net):
+    t = to_text(await net.text(j["detail"]))
+    m = re.search(r"(?s)Minimum Qualifications.*?(?=Apple is an equal|Submit (?:Resume|CV)|$)", t)
+    return {"desc": m.group(0)[:12000]} if m else {}
+
+
+async def atlassian(c, net):
+    d = await net.json("https://www.atlassian.com/endpoint/careers/listings")
+    rows = d if isinstance(d, list) else d.get("jobs") or d.get("listings") or []
+    if not rows:
+        raise ValueError("no listings returned")
+    out = []
+    for j in rows:
+        locs = j.get("locations") or []
+        here = [x for x in (locs if isinstance(locs, list) else [locs]) if in_india(str(x))]
+        if here:
+            out.append(job(j["id"], j["title"], "; ".join(here[:4]), f"https://www.atlassian.com/company/careers/details/{j['id']}",
+                           desc="\n".join(str(j.get(k) or "") for k in ("overview", "responsibilities", "qualifications"))))
+    return out, True
+
+
+READERS = {"greenhouse": greenhouse, "lever": lever, "lever-eu": lever, "ashby": ashby, "smartrecruiters": smartrecruiters, "workday": workday,
+           "oracle": oracle, "eightfold": eightfold, "amazon": amazon, "google": google, "uber": uber, "apple": apple, "atlassian": atlassian}
+DETAILS = {"greenhouse": greenhouse_detail, "smartrecruiters": smartrecruiters_detail, "workday": workday_detail, "oracle": oracle_detail,
+           "eightfold": eightfold_detail, "google": google_detail, "apple": apple_detail}
