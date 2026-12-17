@@ -439,7 +439,7 @@ def assess(title: str, description: str | None, *, target_year: int = 2027, empl
             return done("maybe", f"{word}, but asks for about 1 year", exp_ev)
         if not out["read"]:
             return done("maybe", f"{word}; full description not read", title)
-        return done("yes", f"{word}, no experience required" if not f else f"{word} for students or new graduates", _clip(f) if f else title)
+        return done("yes", f"{word}, no experience rule stated" if not f else f"{word} for students or new graduates", _clip(f) if f else title)
     if years is not None and 0 < years < 2:
         return done("maybe", f"Asks for about {years:g} year{'s' if years != 1 else ''}", exp_ev)
     if years == 0 or zero_ev:
@@ -619,3 +619,10 @@ def closing_day(v) -> str | None:
     if t.hour < 12:  # closes in the Indian morning: the day before is the last safe day
         t -= timedelta(days=1)
     return t.date().isoformat()
+
+
+def day_before(v) -> str | None:
+    """Workday's end date is the moment the posting disappears, not the last day to apply:
+    with "End Date: December 18" the page counts down to midnight at the end of the 17th."""
+    d = iso_day(v)
+    return (date.fromisoformat(d[:10]) - timedelta(days=1)).isoformat() if d else None

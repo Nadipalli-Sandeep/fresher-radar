@@ -10,7 +10,7 @@ import html
 import json
 import re
 
-from .eligibility import closing_day, in_india, iso_day, to_text
+from .eligibility import closing_day, day_before, in_india, iso_day, to_text
 
 INDIA_WD = "c4f78be1a8f14da0ab49ce1162348a5e"  # Workday uses one id for India on every employer's site
 
@@ -188,7 +188,7 @@ async def workday_detail(j, net):
         return {"closed": True}
     locs = [x for x in [i.get("location")] + (i.get("additionalLocations") or []) if x]
     here = [x for x in locs if in_india(x)] or locs
-    return {"desc": i.get("jobDescription"), "posted": iso_day(i.get("startDate")), "deadline": closing_day(i.get("endDate")),
+    return {"desc": i.get("jobDescription"), "posted": iso_day(i.get("startDate")), "deadline": day_before(i.get("endDate")),
             "location": "; ".join(here[:4]), "type": i.get("timeType") or "", "url": i.get("externalUrl")}
 
 

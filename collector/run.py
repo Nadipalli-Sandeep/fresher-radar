@@ -22,7 +22,7 @@ from .sources import DETAILS, READERS
 ROOT = Path(__file__).parents[1]
 UA = "Mozilla/5.0 (compatible; FresherRadar/1.0; personal job search, checks public careers feeds)"
 TARGET_YEAR = 2027
-RULES = 4  # raise this when the rules change, so every description is read again
+RULES = 5  # raise this when the rules change, so every description is read again
 LIMITS = {"greenhouse": 6, "ashby": 8, "lever": 6, "smartrecruiters": 8, "workday": 12, "oracle": 8, "eightfold": 2}
 RECHECK = timedelta(days=3)      # re-read a description this often, because employers edit them
 KEEP_UNSEEN = timedelta(hours=72)  # if a site can't be read, its jobs stay this long, marked "not re-checked"

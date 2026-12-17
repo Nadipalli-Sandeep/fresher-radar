@@ -167,3 +167,9 @@ def test_first_live_run(title, desc, verdict, field):
 ])
 def test_second_live_run(title, desc, verdict):
     assert assess(title, desc + PAD)["verdict"] == verdict, assess(title, desc + PAD)
+
+
+def test_workday_end_date_is_exclusive():  # Philips 590723 said "1 hour left to apply" at 11 pm on 17 December
+    from collector.eligibility import day_before
+    assert day_before("2026-12-18") == "2026-12-17"
+    assert day_before(None) is None
