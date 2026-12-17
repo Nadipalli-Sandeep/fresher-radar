@@ -123,9 +123,9 @@ BACK_OFFICE = re.compile(
     r"\b(data rater|rater|annotat\w+|ai trainers?|quality control specialist|kyc|anti[- ]money|aml|reference data|operations? (?:support )?analyst|"
     r"client onboard\w*|transaction analyst|payments? processing|clearing|settlement|human capital|middle office|fund accounting|wealth management|"
     r"asset management|private credit|credit asset|custody|compliance|inventory|reconciliation|financial (?:control|planning|reporting)|impairment|"
-    r"media analyst|data center (?:security|technician|operations)|data entry|"
+    r"media analyst|data center (?:security|technician|operations)|data entry|deal registration|service desk|"
     r"bearing|rotor|structur(?:es|al)|retrofit|package design|turbine|welding|piping|hydraulic\w*|aerodynamic\w*|stress engineer|flight physics|"
-    r"quoteless|cost engineer|sales (?:engineer|specialist)|field (?:service|application)|process engineer|quality control)\b", re.I)
+    r"technical specialist|genius|retail|dceo|data center engineering|quoteless|cost engineer|sales (?:engineer|specialist)|field (?:service|application)|process engineer|quality control)\b", re.I)
 
 
 def job_field(title: str) -> str:
@@ -182,9 +182,9 @@ FRESHER = re.compile(
     r"or be expecting to achieve|expect(?:ed|ing) to graduate)\b", re.I)
 BOASTS = re.compile(r"\b(?:our|the|as|these) (?:interns?|new grad\w*|freshers?)|\b(?:mentor|coach|guide|train|supervis|onboard|lead)\w*\b.{0,40}\b(?:interns?|freshers?|graduates?|entry[- ]level)", re.I)
 NEEDS_EXP = re.compile(
-    r"\b(?:proven|extensive|strong|solid|significant|deep|rich|substantial|considerable|prior|relevant|previous|demonstrated|demonstrable|good|in[- ]depth|hands[- ]on)"
-    r"(?: \w+(?:[ -]\w+)?)? (?:experience|expertise|track record)\b|\b(?:several|many|multiple|few) years\b|\bexperienced (?:\w+ ){0,3}(?:engineer|developer|analyst|professional|scientist)|"
-    r"\btrack record\b|\bseasoned\b|\bexperience (?:in|with|of|as|working|building|developing|designing)\b", re.I)
+    r"\b(?:proven|extensive|significant|demonstrated|demonstrable|substantial|considerable|prior|previous|strong|solid)(?:,? (?:hands[- ]on|practical|professional|industry|working|work|technical|relevant))* experience\b|"
+    r"\b(?:several|many|multiple) years of\b|\b(?:seeking|looking for|seasoned|ideal for|as) (?:an? |the )?(?:\w+,? ){0,4}?experienced (?:\w+ ){0,3}(?:engineer|developer|analyst|professional|scientist)s?\b|"
+    r"\b(?:proven|strong|demonstrated) track record\b|\bseasoned\b", re.I)
 NO_FRESHER = re.compile(r"\b(?:not (?:for|open to|suitable for)|no|non)\s+freshers?\b|freshers? (?:please )?(?:do not|don't|need not|are not)", re.I)
 
 
@@ -405,7 +405,7 @@ def assess(title: str, description: str | None, *, target_year: int = 2027, empl
         if PHD_ONLY.search(s) and not OTHER_DEGREE.search(re.sub(PHD_ONLY, "", s)) and not SOFT.search(s):
             if not re.search(r"\b(master'?s?|m\.?tech|bachelor'?s?|b\.?tech)\b", text, re.I):
                 return done("no", "For PhD candidates", _clip(s))
-    m = next((s for s in _sentences(text) if re.search(r"\b(?:pursuing|enrolled in|completing|graduating (?:with|from)|candidates? (?:with|from)|must have|final[- ]year(?: of)?)\b.{0,60}\b(?:mba|pgdm)\b", s, re.I)
+    m = next((s for s in _sentences(text) if re.search(r"\b(?:pursuing|enrolled in|completing|obtained|obtaining|hiring|looking for|graduating (?:with|from)|candidates? (?:with|from)|must have|final[- ]year(?: of)?)\b.{0,60}\b(?:mba|pgdm)s?\b", s, re.I)
               and not OTHER_DEGREE.search(s) and not SOFT.search(s)), None)
     if m:
         return done("no", "For MBA or CA candidates", _clip(m))
@@ -444,14 +444,14 @@ def assess(title: str, description: str | None, *, target_year: int = 2027, empl
         return done("maybe", f"Asks for about {years:g} year{'s' if years != 1 else ''}", exp_ev)
     if years == 0 or zero_ev:
         return done("yes", "Accepts 0 years of experience", exp_ev or zero_ev)
-    f = next((s for s in _sentences(text) if FRESHER.search(s) and not BOASTS.search(s)), None)
+    f = next((s for s in _required(text) if FRESHER.search(s) and not BOASTS.search(s)), None)
     if f:
         return done("yes", "Says freshers or new graduates can apply", _clip(f, FRESHER.search(f).start()))
     if not out["read"]:
         return done("maybe", "Full description not read yet", "")
     if re.search(r"mid_senior|director|executive", level_hint or "", re.I):
         return done("unlikely", "Employer marks it mid-senior level", "")
-    need = next((x for x in _required(text) if NEEDS_EXP.search(x) and not SOFT.search(x) and not re.search(r"\b(candidate|user|customer|client|employee|your) experience|intern|academic|coursework|project work", x, re.I)), None)
+    need = None if JUNIOR_TITLE.search(title) else next((x for x in _required(text) if NEEDS_EXP.search(x) and not SOFT.search(x) and not re.search(r"\b(candidate|user|customer|client|employee|your) experience|intern|academic|coursework|project work", x, re.I)), None)
     if need:
         return done("unlikely", "Expects experience but gives no number of years", _clip(need, NEEDS_EXP.search(need).start()))
     if JUNIOR_TITLE.search(title):
@@ -615,4 +615,7 @@ def closing_day(v) -> str | None:
     if not d or len(d) == 10:
         return d
     t = datetime.fromisoformat(d.replace("Z", "+00:00"))
-    return (t - timedelta(seconds=1)).astimezone(IST).date().isoformat()
+    t = (t - timedelta(seconds=1)).astimezone(IST)
+    if t.hour < 12:  # closes in the Indian morning: the day before is the last safe day
+        t -= timedelta(days=1)
+    return t.date().isoformat()

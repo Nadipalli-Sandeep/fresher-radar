@@ -130,6 +130,7 @@ def test_closing_day_is_the_last_day_in_india():
     from collector.eligibility import closing_day
     assert closing_day("2026-12-17T18:30:00+00:00") == "2026-12-17"  # American Express 26014244
     assert closing_day("2026-12-17T12:00:00+00:00") == "2026-12-17"
+    assert closing_day("2026-12-25T05:00:00+00:00") == "2026-12-24"  # 10:30 am in India, American Express 26017962
     assert closing_day("2026-12-19") == "2026-12-19"
 
 
@@ -155,3 +156,14 @@ def test_accounting_role():  # American Express 26014244
 def test_first_live_run(title, desc, verdict, field):
     r = assess(title, desc + PAD if desc else None)
     assert (r["verdict"], r["field"]) == (verdict, field), r
+
+
+@pytest.mark.parametrize("title,desc,verdict", [
+    ("Analyst-Data Science", "Right from targeting the right customer to managing their experience with Amex, every decision is advised by analytics.", "maybe"),
+    ("Data Analyst", "Accelerate your career - Gain hands-on experience, mentorship, and world-class learning.", "maybe"),
+    ("Data Analyst", "We are seeking an experienced Data Analyst with strong technical expertise.", "unlikely"),
+    ("Software Engineer", "Proven experience in designing and executing system-level performance testing.", "unlikely"),
+    ("Banking - Corporate Banking, Full Time Analyst, 2027", "* Obtained an MBA from a top academic institution in any discipline", "no"),
+])
+def test_second_live_run(title, desc, verdict):
+    assert assess(title, desc + PAD)["verdict"] == verdict, assess(title, desc + PAD)

@@ -22,7 +22,7 @@ from .sources import DETAILS, READERS
 ROOT = Path(__file__).parents[1]
 UA = "Mozilla/5.0 (compatible; FresherRadar/1.0; personal job search, checks public careers feeds)"
 TARGET_YEAR = 2027
-RULES = 3  # raise this when the rules change, so every description is read again
+RULES = 4  # raise this when the rules change, so every description is read again
 LIMITS = {"greenhouse": 6, "ashby": 8, "lever": 6, "smartrecruiters": 8, "workday": 12, "oracle": 8, "eightfold": 2}
 RECHECK = timedelta(days=3)      # re-read a description this often, because employers edit them
 KEEP_UNSEEN = timedelta(hours=72)  # if a site can't be read, its jobs stay this long, marked "not re-checked"
@@ -76,6 +76,8 @@ def words(s):
 
 
 def pretty(name):
+    if "oraclecloud" in name:
+        return "Employer not named in feed"
     return re.sub(r"[-_]+", " ", name).title() if name == name.lower() else name
 
 
@@ -99,7 +101,7 @@ def careers_link(c):
 
 
 def due(c, info, t):
-    if c["tier"] == 1:
+    if c["tier"] == 1 or info.get("ok") and info.get("india") and info.get("rules") != RULES:
         return True
     last = when(info.get("tried"))
     if info.get("fails", 0) >= 3:
@@ -136,7 +138,7 @@ async def run(companies, state, net, minutes=40, max_details=15000):
                 code = getattr(getattr(e, "response", None), "status_code", None)
                 rec.update(error=f"HTTP {code}" if code else type(e).__name__ + (f": {str(e)[:80]}" if str(e) else ""), fails=rec.get("fails", 0) + 1)
                 return
-        rec.update(ok=stamp(), india=len(rows), fails=0)
+        rec.update(ok=stamp(), india=len(rows), fails=0, rules=RULES)
         rec.pop("error", None)
         own = next((r["employer"] for r in rows if r["employer"]), None)
         rec["name"] = own or rec.get("name") or pretty(c["name"])
@@ -196,6 +198,8 @@ async def run(companies, state, net, minutes=40, max_details=15000):
                     jobs.pop(j["id"], None)
                 return
         stats["details"] += 1
+        if not d.get("desc") and not d.get("closed"):
+            stats["empty_" + c["ats"]] = stats.get("empty_" + c["ats"], 0) + 1
         if d.get("closed"):
             jobs.pop(j["id"], None)
             return

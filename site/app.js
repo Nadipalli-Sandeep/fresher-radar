@@ -13,6 +13,7 @@ const KIND = { internship: "Internship", "full-time": "Full-time", apprenticeshi
 const FIELD = { ai: "AI, ML and data science", software: "Software", data: "Data and analytics", quant: "Quant and trading", research: "Research", hardware: "Chips and hardware", other: "Other fields" };
 const TAG = { big: "Big tech", pay: "High-paying", ai: "AI companies", quant: "Quant and HFT", product: "Product companies", startup: "Startups", research: "Research", chips: "Semiconductors", finance: "Banks and fintech", india: "Founded in India" };
 const CITY = { Bengaluru: /bengaluru|bangalore/i, Hyderabad: /hyderabad|secunderabad/i, Pune: /pune/i, Chennai: /chennai/i, "Delhi NCR": /gurugram|gurgaon|noida|delhi|ncr|haryana/i, Mumbai: /mumbai|thane/i, Remote: /remote/i };
+const RANK = { yes: 0, maybe: 1, unlikely: 2 };
 const STAGES = ["Saved", "Applied", "Test or interview", "Offer", "Rejected"];
 const BASE = { verdict: ["yes", "maybe"], days: "7", kind: [], field: ["ai", "software", "data", "quant", "research", "hardware"], tag: [], city: "", pay: true, q: "" };
 const MIN = { month: 40000, year: 1800000 };
@@ -60,7 +61,7 @@ function stageSelect(j) {
   return s;
 }
 
-function card(j) {
+function card(j, same = []) {
   const posted = toDate(j.posted), due = toDate(j.deadline), left = due && Math.round((midnight(due) - midnight(Date.now())) / DAY);
   const quote = j.evidence && j.evidence !== j.title;
   const stale = Date.now() - new Date(j.last_seen) > 12 * 36e5;
@@ -73,7 +74,9 @@ function card(j) {
     quote && el("p", { className: "ev", textContent: `From the posting: “${j.evidence}”` }),
     stale && el("p", { className: "ev", textContent: `Not re-checked since ${fmt(new Date(j.last_seen))}, because the employer's site could not be read.` }),
     el("div", { className: "act" }, el("a", { href: j.url, target: "_blank", rel: "noopener", textContent: "Open application" }), stageSelect(j),
-      el("button", { className: "text", textContent: "Hide", ariaLabel: `Hide ${j.title} at ${j.company}`, onclick: () => { hidden.push(j.id); store.set("hidden", hidden); draw(); } })));
+      el("button", { className: "text", textContent: "Hide", ariaLabel: `Hide ${j.title} at ${j.company}`, onclick: () => { hidden.push(j.id, ...same.map(x => x.id)); store.set("hidden", hidden); draw(); } })),
+    same.length > 0 && el("details", {}, el("summary", { textContent: `${same.length} more posting${same.length === 1 ? "" : "s"} with this title` }),
+      el("ul", {}, same.map(x => el("li", {}, el("a", { href: x.url, target: "_blank", rel: "noopener", textContent: x.location || "Open application" }), [toDate(x.posted) && `, posted ${fmt(toDate(x.posted))}`, x.deadline && `, closes ${fmt(toDate(x.deadline))}`].filter(Boolean).join(""))))));
 }
 
 function dayName(j) {
@@ -84,9 +87,13 @@ function dayName(j) {
 }
 
 function draw() {
-  const hits = data.jobs.filter(j => match(j)).sort((a, b) => (dated(b) || 0) - (dated(a) || 0));
+  const hits = data.jobs.filter(j => match(j)).sort((a, b) => (midnight(dated(b) || 0) - midnight(dated(a) || 0)) || RANK[a.verdict] - RANK[b.verdict] || a.tier - b.tier || (dated(b) || 0) - (dated(a) || 0));
   const out = []; let day;
-  for (const j of hits.slice(0, shown)) { const d = dayName(j); if (d !== day) out.push(el("h2", { className: "day", textContent: day = d })); out.push(card(j)); }
+  // The same role is often posted many times; show the newest and tuck the rest behind a button.
+  const groups = new Map();
+  for (const j of hits) { const k = `${j.company}|${j.title}|${j.verdict}`; groups.has(k) ? groups.get(k).push(j) : groups.set(k, [j]); }
+  const rows = [...groups.values()];
+  for (const [j, ...same] of rows.slice(0, shown)) { const d = dayName(j); if (d !== day) out.push(el("h2", { className: "day", textContent: day = d })); out.push(card(j, same)); }
   if (!hits.length) out.push(empty());
   if (f.days !== "all") {
     // Some employers (Google, for one) never give a posting date. Say so instead of hiding them silently.
@@ -97,7 +104,7 @@ function draw() {
   $("#list").replaceChildren(...out);
   const fresh = hits.filter(isNew).length;
   $("#count").textContent = `${hits.length.toLocaleString("en-IN")} opening${hits.length === 1 ? "" : "s"}${fresh ? `, ${fresh} new since your last visit` : ""}`;
-  $("#more").hidden = hits.length <= shown;
+  $("#more").hidden = rows.length <= shown;
   const changed = Object.keys(BASE).filter(k => JSON.stringify(f[k]) !== JSON.stringify(BASE[k]));
   $("#reset").hidden = !changed.length && !hidden.length;
   $("#filterCount").textContent = changed.filter(k => k !== "q").length ? `(${changed.filter(k => k !== "q").length})` : "";

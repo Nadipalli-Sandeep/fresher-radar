@@ -69,3 +69,4 @@ footer.wrap{color:var(--soft);font-size:.9rem;padding-bottom:40px}footer p{max-w
  #filters.open{display:block}fieldset label{padding:8px 0}.search{margin-bottom:12px}.job{padding:14px}
  nav{width:100%}nav button{padding-left:11px;padding-right:11px}
 }
+details{margin-top:8px;font-size:.94rem}summary{cursor:pointer;color:var(--link);padding:4px 0}details ul{margin:6px 0 0;padding-left:20px}details li{padding:3px 0}

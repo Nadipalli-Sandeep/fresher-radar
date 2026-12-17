@@ -317,9 +317,31 @@ async def apple(c, net):
     return out, False
 
 
+def _hydration(t):
+    m = re.search(r'__staticRouterHydrationData\s*=\s*JSON\.parse\("(.*?)"\);', t, re.S)
+    return json.loads(json.loads('"' + m.group(1) + '"')) if m else {}
+
+
 async def apple_detail(j, net):
-    t = to_text(await net.text(j["detail"]))
-    m = re.search(r"(?s)Minimum Qualifications.*?(?=Apple is an equal|Submit (?:Resume|CV)|$)", t)
+    t = await net.text(j["detail"])
+    found = {}
+
+    def walk(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if isinstance(v, str) and len(v) > 20 and re.search(r"qualification|responsibilit|^description$|jobsummary", k, re.I):
+                    found.setdefault(k, v)
+                else:
+                    walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(_hydration(t).get("loaderData"))
+    soft = [v for k, v in found.items() if "prefer" in k.lower()]
+    hard = [v for k, v in found.items() if "prefer" not in k.lower()]
+    if hard:
+        return {"desc": "\n".join(hard + (["Preferred qualifications"] + soft if soft else []))}
+    m = re.search(r"(?is)Minimum Qualifications.*?(?=Apple is an equal|Submit (?:Resume|CV)|$)", to_text(t))
     return {"desc": m.group(0)[:12000]} if m else {}
 
 
