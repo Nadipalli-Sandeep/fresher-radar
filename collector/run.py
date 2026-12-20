@@ -70,14 +70,14 @@ class Net:
 
     async def _go(self, url, body=None, headers=None):
         g = self.group(url)
-        tries = 6
+        tries = 4
         for attempt in range(tries):
             await self._wait_turn(g)
             try:
                 r = await (self.client.post(url, json=body, headers=headers) if body is not None else self.client.get(url, headers=headers))
                 if r.status_code == 429 and attempt < tries - 1:
                     wait = r.headers.get("retry-after", "")
-                    self._cool(g, min(120, float(wait) if wait.isdigit() else 15 * (attempt + 1)))
+                    self._cool(g, min(60, float(wait) if wait.isdigit() else 10 * (attempt + 1)))
                     continue
                 if r.status_code in (500, 502, 503, 504) and attempt < 3:
                     await asyncio.sleep(2 * 3 ** attempt)
@@ -160,7 +160,7 @@ async def run(companies, state, net, minutes=40, max_details=15000):
         k = company_key(c)
         rec = info.setdefault(k, {})
         async with sem.get(c["ats"], one):
-            if c["tier"] == 2 and left() < minutes * 60 * 0.45:
+            if c["tier"] == 2 and left() < minutes * 60 * 0.45 or left() < minutes * 60 * 0.3:
                 return
             rec["tried"] = stamp()
             try:
@@ -179,7 +179,10 @@ async def run(companies, state, net, minutes=40, max_details=15000):
         if whole:
             complete.add(k)
 
-    await asyncio.gather(*(check(c) for c in todo))
+    try:  # hard stop for the list stage, so descriptions and saving always get their share of the time
+        await asyncio.wait_for(asyncio.gather(*(check(c) for c in todo)), timeout=minutes * 60 * 0.65)
+    except asyncio.TimeoutError:
+        print(f"list stage stopped at its time limit; {len(found)} boards read", file=sys.stderr)
 
     need = []
     for k, (c, rows) in found.items():
