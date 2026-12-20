@@ -23,7 +23,7 @@ ROOT = Path(__file__).parents[1]
 UA = "Mozilla/5.0 (compatible; FresherRadar/1.0; personal job search, checks public careers feeds)"
 TARGET_YEAR = 2027
 RULES = 5  # raise this when the rules change, so every description is read again
-LIMITS = {"greenhouse": 6, "ashby": 8, "lever": 6, "smartrecruiters": 8, "workday": 12, "oracle": 8, "eightfold": 2}
+LIMITS = {"greenhouse": 6, "ashby": 8, "lever": 6, "smartrecruiters": 8, "workday": 4, "oracle": 8, "eightfold": 2}
 RECHECK = timedelta(days=3)      # re-read a description this often, because employers edit them
 KEEP_UNSEEN = timedelta(hours=72)  # if a site can't be read, its jobs stay this long, marked "not re-checked"
 
@@ -41,22 +41,51 @@ def when(s):
 
 
 class Net:
+    """HTTP client that respects rate limits: requests to one hiring system are spaced out,
+    and when a site answers 429 (too many requests) every request to that host waits."""
+
+    GAP = {"myworkdayjobs.com": 0.8, "myworkdaysite.com": 0.8}  # seconds between requests to these hosts
+
     def __init__(self):
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(30, connect=12), follow_redirects=True, headers={"User-Agent": UA, "Accept-Language": "en"},
                                         limits=httpx.Limits(max_connections=80, max_keepalive_connections=40))
+        self.next_ok = {}  # host group -> monotonic time before which no request is sent
+        self.locks = {}
+
+    @staticmethod
+    def group(url):
+        host = httpx.URL(url).host
+        return next((g for g in Net.GAP if host.endswith(g)), host)
+
+    async def _wait_turn(self, g):
+        lock = self.locks.setdefault(g, asyncio.Lock())
+        async with lock:
+            delay = self.next_ok.get(g, 0) - time.monotonic()
+            if delay > 0:
+                await asyncio.sleep(delay)
+            self.next_ok[g] = max(self.next_ok.get(g, 0), time.monotonic() + self.GAP.get(g, 0))
+
+    def _cool(self, g, seconds):
+        self.next_ok[g] = max(self.next_ok.get(g, 0), time.monotonic() + seconds)
 
     async def _go(self, url, body=None, headers=None):
-        for attempt in range(4):
+        g = self.group(url)
+        tries = 6
+        for attempt in range(tries):
+            await self._wait_turn(g)
             try:
                 r = await (self.client.post(url, json=body, headers=headers) if body is not None else self.client.get(url, headers=headers))
-                if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
+                if r.status_code == 429 and attempt < tries - 1:
                     wait = r.headers.get("retry-after", "")
-                    await asyncio.sleep(min(30, float(wait) if wait.isdigit() else 2 * 3 ** attempt))
+                    self._cool(g, min(120, float(wait) if wait.isdigit() else 15 * (attempt + 1)))
+                    continue
+                if r.status_code in (500, 502, 503, 504) and attempt < 3:
+                    await asyncio.sleep(2 * 3 ** attempt)
                     continue
                 r.raise_for_status()
                 return r
             except (httpx.TransportError, httpx.TimeoutException):
-                if attempt == 3:
+                if attempt >= 3:
                     raise
                 await asyncio.sleep(2 * 3 ** attempt)
 
@@ -106,6 +135,8 @@ def due(c, info, t):
     last = when(info.get("tried"))
     if info.get("fails", 0) >= 3:
         gap = 72
+    elif info.get("error") == "HTTP 429":
+        gap = 1  # the site was only busy: try again next run
     elif info.get("error"):
         gap = 8
     elif info.get("india"):
@@ -133,10 +164,11 @@ async def run(companies, state, net, minutes=40, max_details=15000):
                 return
             rec["tried"] = stamp()
             try:
-                rows, whole = await asyncio.wait_for(READERS[c["ats"]](c, net), 240)
+                rows, whole = await asyncio.wait_for(READERS[c["ats"]](c, net), 420)
             except Exception as e:  # noqa: BLE001  one broken site must not stop the rest
                 code = getattr(getattr(e, "response", None), "status_code", None)
-                rec.update(error=f"HTTP {code}" if code else type(e).__name__ + (f": {str(e)[:80]}" if str(e) else ""), fails=rec.get("fails", 0) + 1)
+                busy = code == 429 or isinstance(e, asyncio.TimeoutError)  # site asked us to slow down: not the board's fault
+                rec.update(error=f"HTTP {code}" if code else type(e).__name__ + (f": {str(e)[:80]}" if str(e) else ""), fails=rec.get("fails", 0) + (0 if busy else 1))
                 return
         rec.update(ok=stamp(), india=len(rows), fails=0, rules=RULES)
         rec.pop("error", None)
