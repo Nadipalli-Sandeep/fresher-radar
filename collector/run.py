@@ -26,7 +26,7 @@ TARGET_YEAR = 2027
 RULES = 5  # raise this when the rules change, so every description is read again
 LIMITS = {"greenhouse": 6, "ashby": 8, "lever": 6, "smartrecruiters": 8, "workday": 10, "oracle": 8, "eightfold": 2}
 DETAIL_LIMITS = {"workday": 10, "greenhouse": 8, "smartrecruiters": 8, "oracle": 8, "eightfold": 3, "google": 3, "apple": 3, "rippling": 4}
-LIST_SHARE = 0.5    # share of the run for reading job lists; descriptions get the rest
+LIST_SHARE = 0.7    # share of the run for reading job lists; descriptions get the rest
 RECHECK = timedelta(days=3)      # re-read a description this often, because employers edit them
 KEEP_UNSEEN = timedelta(hours=72)  # if a site can't be read, its jobs stay this long, marked "not re-checked"
 
@@ -183,14 +183,17 @@ async def run(companies, state, net, minutes=40, max_details=15000):
             if left() < minutes * 60 * (1 - LIST_SHARE) + (0 if c["tier"] == 1 else minutes * 60 * 0.15):
                 return
             rec["tried"] = stamp()
+            # Workday lists newest first. Between full reads (one a day) only the first pages are read,
+            # which finds every new posting with a fraction of the requests.
+            short = c["ats"] == "workday" and rec.get("full") and t - when(rec["full"]) < timedelta(hours=24)
             try:
-                rows, whole = await asyncio.wait_for(READERS[c["ats"]](c, net), 420)
+                rows, whole = await asyncio.wait_for(READERS[c["ats"]](dict(c, _pages=3) if short else c, net), 420)
             except Exception as e:  # noqa: BLE001  one broken site must not stop the rest
                 code = getattr(getattr(e, "response", None), "status_code", None)
                 busy = code == 429 or isinstance(e, asyncio.TimeoutError)  # site asked us to slow down: not the board's fault
                 rec.update(error=f"HTTP {code}" if code else type(e).__name__ + (f": {str(e)[:80]}" if str(e) else ""), fails=rec.get("fails", 0) + (0 if busy else 1))
                 return
-        rec.update(ok=stamp(), india=len(rows), fails=0, rules=RULES)
+        rec.update(ok=stamp(), india=len(rows) if whole or not rec.get("india") else max(len(rows), rec["india"]), fails=0, rules=RULES)
         rec.pop("error", None)
         own = next((r["employer"] for r in rows if r["employer"]), None)
         rec["name"] = own or rec.get("name") or pretty(c["name"])
@@ -198,6 +201,7 @@ async def run(companies, state, net, minutes=40, max_details=15000):
         found[k] = (c, rows)
         if whole:
             complete.add(k)
+            rec["full"] = stamp()
 
     try:  # hard stop for the list stage, so descriptions and saving always get their share of the time
         await asyncio.wait_for(asyncio.gather(*(check(c) for c in todo)), timeout=minutes * 60 * LIST_SHARE)
@@ -295,7 +299,10 @@ async def run(companies, state, net, minutes=40, max_details=15000):
     today = now().astimezone(IST).strftime("%Y-%m-%d")
     for jid, j in list(jobs.items()):
         gone = j["src"] not in known or j["src"] in complete and jid not in seen
-        stale = t - when(j["last_seen"]) > KEEP_UNSEEN
+        board = info.get(j["src"], {})
+        # A job unseen for 3 days is dropped only if its board couldn't be read either; on a short read older
+        # postings aren't listed, and the next full read of that board decides whether they are gone.
+        stale = t - when(j["last_seen"]) > KEEP_UNSEEN and not (board.get("ok") and t - when(board["ok"]) < KEEP_UNSEEN and t - when(board.get("full")) < KEEP_UNSEEN)
         late = j.get("deadline") and j["deadline"][:10] < today
         if gone or stale or late or j.get("verdict") == "no" and stale:
             del jobs[jid]

@@ -171,8 +171,8 @@ async def workday(c, net):
         off += 20
         if not rows or off >= total:
             return out, len(out) >= total
-        if off >= 1000:
-            return out, False
+        if off >= 1000 or c.get("_pages") and off >= 20 * c["_pages"]:
+            return out, False  # newest first, so a short read still catches every new posting
 
 
 def _wd_job(p, api, web):
