@@ -55,18 +55,33 @@ class Net:
         self.next_ok = {}  # host -> monotonic time before which no request is sent
         self.locks = {}
         self.busy = 0      # how many 429 answers this run (shown in the run summary)
+        self.pace = {}     # family -> shared seconds between requests; grows on 429, shrinks on success
 
     @staticmethod
     def gap(host):
         return next((v for k, v in Net.GAP.items() if host.endswith(k)), 0)
 
+    @staticmethod
+    def family(host):
+        return next((k for k in Net.GAP if host.endswith(k)), None)
+
     async def _wait_turn(self, host):
-        lock = self.locks.setdefault(host, asyncio.Lock())
-        async with lock:
-            delay = self.next_ok.get(host, 0) - time.monotonic()
-            if delay > 0:
-                await asyncio.sleep(delay)
-            self.next_ok[host] = max(self.next_ok.get(host, 0), time.monotonic() + self.gap(host))
+        # Two waits: the host's own spacing, and (for Workday) a shared pace across all Workday hosts,
+        # because Workday appears to limit by caller as well as by employer.
+        fam = self.family(host)
+        for key, gap in ((host, self.gap(host)), *(((fam, self.pace.get(fam, 0.15)),) if fam else ())):
+            lock = self.locks.setdefault(key, asyncio.Lock())
+            async with lock:
+                delay = self.next_ok.get(key, 0) - time.monotonic()
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                self.next_ok[key] = max(self.next_ok.get(key, 0), time.monotonic() + gap)
+
+    def _ease(self, host, ok):
+        fam = self.family(host)
+        if fam:
+            p = self.pace.get(fam, 0.15)
+            self.pace[fam] = min(3.0, p * 1.6 + 0.1) if not ok else max(0.15, p * 0.97)
 
     def _cool(self, host, seconds):
         self.next_ok[host] = max(self.next_ok.get(host, 0), time.monotonic() + seconds)
@@ -78,6 +93,7 @@ class Net:
             await self._wait_turn(host)
             try:
                 r = await (self.client.post(url, json=body, headers=headers) if body is not None else self.client.get(url, headers=headers))
+                self._ease(host, r.status_code != 429)
                 if r.status_code == 429 and attempt < tries - 1:
                     self.busy += 1
                     wait = r.headers.get("retry-after", "")
@@ -187,6 +203,20 @@ async def run(companies, state, net, minutes=40, max_details=15000):
         await asyncio.wait_for(asyncio.gather(*(check(c) for c in todo)), timeout=minutes * 60 * LIST_SHARE)
     except asyncio.TimeoutError:
         print(f"list stage stopped at its time limit; {len(found)} boards read", file=sys.stderr)
+
+    # Boards that were only refused for being busy get another try, one at a time, while list time remains.
+    again = [c for c in todo if info.get(company_key(c), {}).get("error") == "HTTP 429" and company_key(c) not in found]
+    if again and left() > minutes * 60 * (1 - LIST_SHARE) * 0.6:
+        slow = asyncio.Semaphore(2)
+
+        async def retry(c):
+            async with slow:
+                await check(c)
+        try:
+            await asyncio.wait_for(asyncio.gather(*(retry(c) for c in again)), timeout=max(30, left() - minutes * 60 * (1 - LIST_SHARE) * 0.6))
+        except asyncio.TimeoutError:
+            pass
+        print(f"second try for busy boards: {sum(company_key(c) in found for c in again)} of {len(again)} read", file=sys.stderr)
 
     need = []
     for k, (c, rows) in found.items():
