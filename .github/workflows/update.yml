@@ -2,27 +2,62 @@ name: Check careers sites
 
 on:
   schedule:
-    - cron: "23 * * * *"   # every hour; GitHub may start it a few minutes late
-  workflow_dispatch:        # the "Run workflow" button
+    - cron: "7,27,47 * * * *"   # every 20 minutes; GitHub often starts scheduled runs late or skips some, so ask often
+  workflow_dispatch:             # the "Run workflow" button on GitHub
   push:
     branches: [main]
+  issues:
+    types: [opened]              # the website's "Check now" button opens an issue titled "Refresh"
 
 permissions:
   contents: write
   pages: write
   id-token: write
+  issues: write
 
 concurrency:
   group: update
   cancel-in-progress: false
 
 jobs:
+  gate:
+    # Decide whether to run. A "Refresh" request is answered and closed; if a check finished in the
+    # last 15 minutes, no new one is started (so the button can't be used to flood the site).
+    runs-on: ubuntu-latest
+    if: github.event_name != 'issues' || startsWith(github.event.issue.title, 'Refresh')
+    outputs:
+      go: ${{ steps.decide.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          go=true
+          if [ "$EVENT" = "issues" ]; then
+            last=$(git fetch -q --depth 1 origin data && git log -1 --format=%ct FETCH_HEAD || echo 0)
+            age=$(( ( $(date +%s) - last ) / 60 ))
+            if [ "$age" -lt 15 ]; then
+              go=false
+              gh issue close "$ISSUE" -c "The last check finished $age minutes ago, so a new one wasn't started. Reload the website to see its results. You can ask again in $((15 - age)) minutes."
+            else
+              gh issue close "$ISSUE" -c "Thanks! A new check has started. It takes about 40 minutes; the website updates by itself when it's done."
+            fi
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
   update:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 58
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy2.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -39,22 +74,33 @@ jobs:
         run: python -m collector.run --minutes 40 2>&1 | tee run.log; exit ${PIPESTATUS[0]}
         continue-on-error: true
       - name: Remember the results
+        # The data branch keeps the collector's memory and a copy of the website's data, which the website
+        # reads directly, so new results show up even if publishing the website below fails.
         run: |
           test -s state.json
           gzip -9 -c state.json > /tmp/state.json.gz
+          cp site/data/jobs.json /tmp/jobs.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -q --orphan data-new
           git rm -rfq --cached .
           cp /tmp/state.json.gz state.json.gz
-          git add -f state.json.gz
+          cp /tmp/jobs.json jobs.json
+          git add -f state.json.gz jobs.json
           git commit -qm "Results of the latest check"
-          git push -qf origin data-new:data
+          for i in 1 2 3; do git push -qf origin data-new:data && break; sleep 10; done
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
       - id: deploy
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before trying to publish again
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - id: deploy2
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
       - name: Report a failed check
         if: steps.check.outcome == 'failure'

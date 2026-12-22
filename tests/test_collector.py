@@ -119,3 +119,15 @@ def test_every_company_has_a_reader_and_unique_key():
     keys = [R.company_key(c) for c in cs]
     assert len(keys) == len(set(keys))
     assert all(R.careers_link(c).startswith("https://") and "None" not in R.careers_link(c) for c in cs)
+
+
+def test_structured_experience_field_is_read():
+    from collector.eligibility import assess
+    assert assess("Associate - Data Scientist", "<p>Experience required: 3-6 years.</p>")["verdict"] == "no"
+
+
+def test_discovery_board_names():
+    from collector.discover import slugs
+    assert slugs("Urban Company")[:2] == ["urbancompany", "urban-company"]
+    assert "sarvam" in slugs("Sarvam AI")
+    assert slugs("D. E. Shaw")[0] == "deshaw"

@@ -50,3 +50,16 @@ The rules read ordinary English and will sometimes be wrong. Confirm on the empl
 - GitHub can start the hourly check late, and pauses scheduled checks in public repositories after 60 days without activity. If that happens, press **Enable workflow** on the Actions page.
 - LinkedIn, Naukri and similar sites are left out because they don't allow automated reading.
 - The wider company pool started from board addresses in public job trackers on GitHub (mainly `jobs-fresher-india`). Each address is re-checked by the collector; the code here is original.
+
+## Keeping it fresh
+
+- **Refresh** (top of the page) loads the newest results right away. An open page also looks for new results every 5 minutes.
+- **Check sites now** starts a brand-new check of every careers site. It opens a GitHub issue titled "Refresh"; press *Submit* and a check starts (about 40 minutes). If a check finished in the last 15 minutes, the request is closed without starting another. Needs a free GitHub account.
+- Checks are scheduled every 20 minutes. GitHub sometimes starts scheduled runs late, so the gap can be longer.
+- Results are saved to the `data` branch as soon as a check finishes, and the website reads them from there, so a failed website publish no longer leaves the page stale.
+
+## Finding more companies by itself
+
+`data/candidates.json` holds about 1,400 company names. Every run tries the likely board names for some of them on
+Greenhouse, Lever, Ashby and SmartRecruiters. Boards that exist and have openings in India are added automatically
+(shown as "companies found automatically"). To grow the list, just add names to that file.

@@ -170,25 +170,75 @@ function tab(name) {
   for (const s of document.querySelectorAll("main > section")) s.hidden = s.id !== name;
 }
 
+// Where the data lives. The data branch is updated the moment a check finishes, before the website itself
+// is republished, so it is read too and whichever copy is newer wins.
+const REPO = (() => {
+  const owner = location.hostname.endsWith(".github.io") ? location.hostname.split(".")[0] : "nadipalli-sandeep";
+  const name = location.hostname.endsWith(".github.io") ? (location.pathname.split("/")[1] || "fresher-radar") : "fresher-radar";
+  return { owner, name };
+})();
+
+async function getJSON(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+
+async function load() {
+  const tries = await Promise.allSettled([
+    getJSON(`data/jobs.json?t=${Date.now()}`),
+    getJSON(`https://raw.githubusercontent.com/${REPO.owner}/${REPO.name}/data/jobs.json?t=${Date.now()}`)
+  ]);
+  const got = tries.filter(t => t.status === "fulfilled" && t.value && t.value.jobs).map(t => t.value);
+  if (!got.length) throw new Error("no data");
+  return got.sort((a, b) => new Date(b.generated) - new Date(a.generated))[0];
+}
+
+function status() {
+  const top = data.companies.filter(c => c.tier === 1), read = top.filter(c => c.status === "ok" || c.status === "empty").length, at = new Date(data.generated);
+  const extra = data.totals.discovered ? ` · ${data.totals.discovered.toLocaleString("en-IN")} companies found automatically` : "";
+  $("#status").textContent = `Checked ${ago(at)} · ${read} of ${top.length} priority companies read${extra}`;
+}
+
+function render() { status(); buildFilters(); draw(); drawMine(); drawCompanies(); counts(); }
+
+async function refresh(manual) {
+  const b = $("#refresh");
+  if (manual) { b.disabled = true; b.textContent = "Refreshing…"; }
+  try {
+    const next = await load();
+    const newer = !data || new Date(next.generated) > new Date(data.generated);
+    if (newer) { data = next; render(); }
+    else status();
+    if (manual) b.textContent = newer ? "Updated" : "Already up to date";
+  } catch {
+    if (manual) b.textContent = "Couldn't refresh, try again";
+  }
+  if (manual) setTimeout(() => { b.disabled = false; b.textContent = "Refresh"; }, 2500);
+}
+
 async function start() {
   document.querySelector("nav").onclick = e => { const b = e.target.closest("button"); if (b) tab(b.dataset.tab); };
+  const ask = $("#checkNow");
+  ask.href = `https://github.com/${REPO.owner}/${REPO.name}/issues/new?title=${encodeURIComponent("Refresh")}&body=${encodeURIComponent("Please run a new check. (Just press Create / Submit. This request closes itself.)")}`;
+  ask.title = "Starts a new check of every careers site (needs a free GitHub account). Takes about 40 minutes.";
+  $("#refresh").onclick = () => refresh(true);
   try {
-    const r = await fetch("data/jobs.json", { cache: "no-cache" });
-    if (!r.ok) throw new Error(r.status);
-    data = await r.json();
+    data = await load();
   } catch {
     $("#status").textContent = "No results to show";
     $("#count").textContent = "";
-    $("#list").replaceChildren(el("div", { className: "empty" }, el("h2", { textContent: "The results could not be loaded" }), el("p", { textContent: "If you just set this up, the first check takes up to 45 minutes. Otherwise reload the page." })));
+    $("#list").replaceChildren(el("div", { className: "empty" }, el("h2", { textContent: "The results could not be loaded" }), el("p", { textContent: "If you just set this up, the first check takes up to 45 minutes. Otherwise press Refresh." })));
     return;
   }
-  const top = data.companies.filter(c => c.tier === 1), read = top.filter(c => c.status === "ok" || c.status === "empty").length, at = new Date(data.generated);
-  $("#status").textContent = `Checked ${ago(at)} · ${read} of ${top.length} priority companies read`;
-  buildFilters(); draw(); drawMine(); drawCompanies(); counts();
+  render();
   let wait; $("#q").oninput = e => { clearTimeout(wait); wait = setTimeout(() => { f.q = e.target.value.trim(); shown = 60; draw(); }, 120); };
   $("#more").onclick = () => { shown += 60; draw(); };
   $("#reset").onclick = () => { f = structuredClone(BASE); hidden = []; store.set("hidden", hidden); $("#q").value = ""; buildFilters(); save(); };
   $("#filterBtn").onclick = e => { const o = $("#filters").classList.toggle("open"); e.currentTarget.setAttribute("aria-expanded", o); };
   store.set("visit", new Date().toISOString());
+  // Keep an open page current: look for new results every 5 minutes, and when the tab comes back into view.
+  setInterval(() => { if (!document.hidden) refresh(false); }, 5 * 6e4);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(false); });
 }
 start();

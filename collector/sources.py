@@ -220,7 +220,13 @@ async def oracle_detail(j, net):
     it = ((await net.json(j["detail"])).get("items") or [None])[0]
     if not it:
         return {"closed": True}
-    return {"desc": "\n".join(it.get(k) or "" for k in ("ExternalDescriptionStr", "ExternalResponsibilitiesStr", "ExternalQualificationsStr")),
+    extra = []
+    for f in it.get("requisitionFlexFields") or []:  # e.g. EXL's "Experience (In Years): 3-6"
+        prompt, value = str(f.get("Prompt") or ""), str(f.get("Value") or "")
+        m = re.fullmatch(r"\s*(\d+)\s*(?:-|to)\s*(\d+)\s*", value) or re.fullmatch(r"\s*(\d+)\s*\+?\s*", value)
+        if "experience" in prompt.lower() and m:
+            extra.append(f"<p>Experience required: {value.strip()} years.</p>")
+    return {"desc": "\n".join(extra + [it.get(k) or "" for k in ("ExternalDescriptionStr", "ExternalResponsibilitiesStr", "ExternalQualificationsStr")]),
             "posted": iso_day(it.get("ExternalPostedStartDate")), "deadline": closing_day(it.get("ExternalPostedEndDate"))}
 
 

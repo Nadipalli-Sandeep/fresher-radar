@@ -17,13 +17,16 @@ from pathlib import Path
 import httpx
 
 from .eligibility import INTERNISH, IST, STUDENT_TITLE, assess, stated_deadline, stated_pay, to_text
+from .discover import discover
 from .sources import DETAILS, READERS
 
 ROOT = Path(__file__).parents[1]
 UA = "Mozilla/5.0 (compatible; FresherRadar/1.0; personal job search, checks public careers feeds)"
 TARGET_YEAR = 2027
 RULES = 5  # raise this when the rules change, so every description is read again
-LIMITS = {"greenhouse": 6, "ashby": 8, "lever": 6, "smartrecruiters": 8, "workday": 4, "oracle": 8, "eightfold": 2}
+LIMITS = {"greenhouse": 6, "ashby": 8, "lever": 6, "smartrecruiters": 8, "workday": 10, "oracle": 8, "eightfold": 2}
+DETAIL_LIMITS = {"workday": 10, "greenhouse": 8, "smartrecruiters": 8, "oracle": 8, "eightfold": 3, "google": 3, "apple": 3, "rippling": 4}
+LIST_SHARE = 0.5    # share of the run for reading job lists; descriptions get the rest
 RECHECK = timedelta(days=3)      # re-read a description this often, because employers edit them
 KEEP_UNSEEN = timedelta(hours=72)  # if a site can't be read, its jobs stay this long, marked "not re-checked"
 
@@ -41,43 +44,44 @@ def when(s):
 
 
 class Net:
-    """HTTP client that respects rate limits: requests to one hiring system are spaced out,
-    and when a site answers 429 (too many requests) every request to that host waits."""
+    """HTTP client that respects rate limits. Requests to one employer's Workday host are spaced out,
+    and when a host answers 429 (too many requests) only that host waits, so other employers carry on."""
 
-    GAP = {"myworkdayjobs.com": 0.8, "myworkdaysite.com": 0.8}  # seconds between requests to these hosts
+    GAP = {"myworkdayjobs.com": 0.7, "myworkdaysite.com": 0.7}  # seconds between requests to one such host
 
     def __init__(self):
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(30, connect=12), follow_redirects=True, headers={"User-Agent": UA, "Accept-Language": "en"},
-                                        limits=httpx.Limits(max_connections=80, max_keepalive_connections=40))
-        self.next_ok = {}  # host group -> monotonic time before which no request is sent
+                                        limits=httpx.Limits(max_connections=100, max_keepalive_connections=50))
+        self.next_ok = {}  # host -> monotonic time before which no request is sent
         self.locks = {}
+        self.busy = 0      # how many 429 answers this run (shown in the run summary)
 
     @staticmethod
-    def group(url):
-        host = httpx.URL(url).host
-        return next((g for g in Net.GAP if host.endswith(g)), host)
+    def gap(host):
+        return next((v for k, v in Net.GAP.items() if host.endswith(k)), 0)
 
-    async def _wait_turn(self, g):
-        lock = self.locks.setdefault(g, asyncio.Lock())
+    async def _wait_turn(self, host):
+        lock = self.locks.setdefault(host, asyncio.Lock())
         async with lock:
-            delay = self.next_ok.get(g, 0) - time.monotonic()
+            delay = self.next_ok.get(host, 0) - time.monotonic()
             if delay > 0:
                 await asyncio.sleep(delay)
-            self.next_ok[g] = max(self.next_ok.get(g, 0), time.monotonic() + self.GAP.get(g, 0))
+            self.next_ok[host] = max(self.next_ok.get(host, 0), time.monotonic() + self.gap(host))
 
-    def _cool(self, g, seconds):
-        self.next_ok[g] = max(self.next_ok.get(g, 0), time.monotonic() + seconds)
+    def _cool(self, host, seconds):
+        self.next_ok[host] = max(self.next_ok.get(host, 0), time.monotonic() + seconds)
 
     async def _go(self, url, body=None, headers=None):
-        g = self.group(url)
+        host = httpx.URL(url).host
         tries = 4
         for attempt in range(tries):
-            await self._wait_turn(g)
+            await self._wait_turn(host)
             try:
                 r = await (self.client.post(url, json=body, headers=headers) if body is not None else self.client.get(url, headers=headers))
                 if r.status_code == 429 and attempt < tries - 1:
+                    self.busy += 1
                     wait = r.headers.get("retry-after", "")
-                    self._cool(g, min(60, float(wait) if wait.isdigit() else 10 * (attempt + 1)))
+                    self._cool(host, min(45, float(wait) if wait.isdigit() else 8 * (attempt + 1)))
                     continue
                 if r.status_code in (500, 502, 503, 504) and attempt < 3:
                     await asyncio.sleep(2 * 3 ** attempt)
@@ -160,7 +164,7 @@ async def run(companies, state, net, minutes=40, max_details=15000):
         k = company_key(c)
         rec = info.setdefault(k, {})
         async with sem.get(c["ats"], one):
-            if c["tier"] == 2 and left() < minutes * 60 * 0.45 or left() < minutes * 60 * 0.3:
+            if left() < minutes * 60 * (1 - LIST_SHARE) + (0 if c["tier"] == 1 else minutes * 60 * 0.15):
                 return
             rec["tried"] = stamp()
             try:
@@ -180,7 +184,7 @@ async def run(companies, state, net, minutes=40, max_details=15000):
             complete.add(k)
 
     try:  # hard stop for the list stage, so descriptions and saving always get their share of the time
-        await asyncio.wait_for(asyncio.gather(*(check(c) for c in todo)), timeout=minutes * 60 * 0.65)
+        await asyncio.wait_for(asyncio.gather(*(check(c) for c in todo)), timeout=minutes * 60 * LIST_SHARE)
     except asyncio.TimeoutError:
         print(f"list stage stopped at its time limit; {len(found)} boards read", file=sys.stderr)
 
@@ -221,9 +225,11 @@ async def run(companies, state, net, minutes=40, max_details=15000):
                              -(when(x[1].get("posted")).timestamp())))
     stats = {"details": 0, "detail_errors": 0}
 
+    dsem = {k: asyncio.Semaphore(v) for k, v in DETAIL_LIMITS.items()}
+
     async def read(c, j, r):
-        async with sem.get(c["ats"], one):
-            if left() < 60:
+        async with dsem.get(c["ats"], one):
+            if left() < 90:
                 return
             try:
                 d = await asyncio.wait_for(DETAILS[c["ats"]](r, net), 90)
@@ -248,7 +254,10 @@ async def run(companies, state, net, minutes=40, max_details=15000):
             judge(j, d["desc"])
             j["title_read"], j["rules"] = r["title"], RULES
 
-    await asyncio.gather(*(read(*x) for x in need[:max_details]))
+    try:
+        await asyncio.wait_for(asyncio.gather(*(read(*x) for x in need[:max_details])), timeout=max(30, left() - 60))
+    except asyncio.TimeoutError:
+        pass
 
     # Close what is gone. Only a full, successful read of the employer's list can close a job.
     closed = 0
@@ -261,7 +270,7 @@ async def run(companies, state, net, minutes=40, max_details=15000):
         if gone or stale or late or j.get("verdict") == "no" and stale:
             del jobs[jid]
             closed += 1
-    stats.update(checked=len(todo), ok=len(found), closed=closed, jobs=len(jobs), seconds=round(time.monotonic() - t0), waiting=max(0, len(need) - max_details))
+    stats.update(checked=len(todo), ok=len(found), closed=closed, jobs=len(jobs), seconds=round(time.monotonic() - t0), waiting=max(0, len(need) - stats["details"] - stats["detail_errors"]), busy=getattr(net, "busy", 0))
     state["last_run"] = {"at": stamp(), **stats}
     return stats
 
@@ -298,8 +307,9 @@ def publish(companies, manual, state, out: Path):
                      "india": i.get("india", 0), "error": i.get("error"), "link": careers_link(c)})
     vals = state["companies"].values()
     doc = {"generated": stamp(), "target_year": TARGET_YEAR, "jobs": jobs, "companies": rows, "manual": manual,
-           "totals": {"listed": len(companies), "readable": sum(bool(i.get("ok")) for i in vals), "with_india": sum(bool(i.get("india")) for i in vals),
-                      "ruled_out": sum(j.get("verdict") == "no" for j in state["jobs"].values())}, "run": state.get("last_run")}
+           "discovery": state.get("last_discovery"), "totals": {"listed": len(companies), "readable": sum(bool(i.get("ok")) for i in vals), "with_india": sum(bool(i.get("india")) for i in vals),
+                      "ruled_out": sum(j.get("verdict") == "no" for j in state["jobs"].values()),
+                      "discovered": len(state.get("discovered", []))}, "run": state.get("last_run")}
     out.mkdir(parents=True, exist_ok=True)
     (out / "jobs.json").write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")))
     return doc
@@ -310,6 +320,7 @@ def main():
     a.add_argument("--only")
     a.add_argument("--state", default=str(ROOT / "state.json"))
     a.add_argument("--minutes", type=float, default=40)
+    a.add_argument("--no-discover", action="store_true")
     a = a.parse_args()
     companies = json.loads((ROOT / "data/companies.json").read_text())
     manual = json.loads((ROOT / "data/manual.json").read_text())
@@ -321,7 +332,13 @@ def main():
     async def go():
         net = Net()
         try:
-            return await run(companies, state, net, a.minutes)
+            if not a.only and not a.no_discover:
+                names = json.loads((ROOT / "data/candidates.json").read_text())["names"]
+                d = await discover(names, companies, state, net, seconds=min(240, a.minutes * 60 * 0.1))
+                print("discovery:", json.dumps(d), file=sys.stderr)
+                state["last_discovery"] = d
+            everyone = companies + [c for c in state.get("discovered", []) if not a.only]
+            return await run(everyone, state, net, a.minutes - (min(240, a.minutes * 60 * 0.1) / 60 if not a.only and not a.no_discover else 0))
         finally:
             await net.client.aclose()
 
@@ -336,7 +353,7 @@ def main():
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")))
     tmp.replace(p)
-    doc = publish(companies, manual, state, ROOT / "site/data")
+    doc = publish(companies + state.get("discovered", []), manual, state, ROOT / "site/data")
     top = [c for c in doc["companies"] if c["tier"] == 1]
     bad = [f"{c['name']} ({c.get('error') or c['status']})" for c in top if c["status"] in ("error", "name")]
     print(f"{len(doc['jobs'])} openings published. Priority companies read: {len(top) - len(bad)} of {len(top)}.")
