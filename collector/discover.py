@@ -62,8 +62,8 @@ async def exists(ats: str, slug: str, net) -> str | None:
                 return None
             return ((rows[0].get("company") or {}).get("name") if rows else None) or slug
         if ats == "workable":
-            d = await net.json(f"https://apply.workable.com/api/v1/widget/accounts/{slug}")
-            return (d.get("name") or slug) if d.get("jobs") else None
+            d = await net.json(f"https://apply.workable.com/api/v3/accounts/{slug}/jobs", body={"query": "", "location": [], "department": [], "worktype": [], "remote": []})
+            return slug if d.get("total") or d.get("results") else None
         if ats == "recruitee":
             d = await net.json(f"https://{slug}.recruitee.com/api/offers/")
             return slug if d.get("offers") else None

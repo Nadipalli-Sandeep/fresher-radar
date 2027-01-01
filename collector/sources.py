@@ -377,7 +377,23 @@ async def rippling_detail(j, net):
 
 # ------------------------------------------------------------------ Workable
 async def workable(c, net):
-    d = await net.json(f"https://apply.workable.com/api/v1/widget/accounts/{c['slug']}?details=true")
+    try:
+        d = await net.json(f"https://apply.workable.com/api/v1/widget/accounts/{c['slug']}?details=true")
+    except Exception:  # noqa: BLE001  newer careers pages use the v3 API
+        d, token = {"jobs": []}, None
+        while True:
+            body = {"query": "", "location": [], "department": [], "worktype": [], "remote": [], **({"token": token} if token else {})}
+            r = await net.json(f"https://apply.workable.com/api/v3/accounts/{c['slug']}/jobs", body=body)
+            for j in r.get("results") or []:
+                loc = j.get("location") or {}
+                d["jobs"].append({"shortcode": j.get("shortcode"), "title": j.get("title"), "published_on": j.get("published"),
+                                  "url": f"https://apply.workable.com/{c['slug']}/j/{j.get('shortcode')}/",
+                                  "locations": [{"city": loc.get("city"), "region": loc.get("region"), "country": loc.get("country"), "countryCode": loc.get("countryCode")}]
+                                  + [{"city": x.get("city"), "country": x.get("country"), "countryCode": x.get("countryCode")} for x in j.get("locations") or []],
+                                  "employment_type": j.get("type")})
+            token = r.get("nextPage")
+            if not token:
+                break
     out = []
     for j in d.get("jobs") or []:
         locs = [", ".join(x for x in (l.get("city"), l.get("region"), l.get("country")) if x) for l in j.get("locations") or []] or \
