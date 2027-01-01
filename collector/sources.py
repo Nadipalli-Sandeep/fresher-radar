@@ -158,8 +158,11 @@ def _wd_posted(text):
 
 async def workday(c, net):
     api, web = _wd(c)
-    first = await net.json(f"{api}/jobs", body={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": ""})
-    hit = _find_india(first.get("facets"))
+    hit = c.get("_facet")  # remembered from an earlier run: saves one request per board
+    if not hit:
+        first = await net.json(f"{api}/jobs", body={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": ""})
+        hit = _find_india(first.get("facets"))
+        c["_found_facet"] = hit
     if not hit:
         # The filter lists every country with openings, so no India entry means no India jobs.
         rows = [p for p in first.get("jobPostings", []) if in_india(p.get("locationsText") or "")]

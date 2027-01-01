@@ -57,6 +57,7 @@ class Net:
         self.locks = {}
         self.busy = 0      # how many 429 answers this run (shown in the run summary)
         self.pace = {}     # family -> shared seconds between requests; grows on 429, shrinks on success
+        self.streak = {}   # family -> 429 answers in a row
 
     @staticmethod
     def gap(host):
@@ -83,6 +84,12 @@ class Net:
         if fam:
             p = self.pace.get(fam, 0.15)
             self.pace[fam] = min(3.0, p * 1.6 + 0.1) if not ok else max(0.15, p * 0.97)
+            self.streak[fam] = 0 if ok else self.streak.get(fam, 0) + 1
+
+    def tripped(self, host_family):
+        """After many refusals in a row, stop asking that system for the rest of the run: more requests
+        only prolong the block, and the time is better spent on other sites."""
+        return self.streak.get(host_family, 0) >= 25
 
     def _cool(self, host, seconds):
         self.next_ok[host] = max(self.next_ok.get(host, 0), time.monotonic() + seconds)
@@ -192,11 +199,19 @@ async def run(companies, state, net, minutes=40, max_details=15000):
             # Workday lists newest first. Between full reads (one a day) only the first pages are read,
             # which finds every new posting with a fraction of the requests.
             short = c["ats"] == "workday" and rec.get("full") and t - when(rec["full"]) < timedelta(hours=24)
+            if c["ats"] == "workday" and getattr(net, "tripped", lambda f: False)("myworkdayjobs.com"):
+                rec["error"] = "HTTP 429"  # Workday is refusing everyone right now; try next run
+                return
+            cc = dict(c, _facet=rec.get("facet"), **({"_pages": 2 if (rec.get("india") or 0) > 150 else 1} if short else {}))
             try:
-                rows, whole = await asyncio.wait_for(READERS[c["ats"]](dict(c, _pages=3) if short else c, net), 420)
+                rows, whole = await asyncio.wait_for(READERS[c["ats"]](cc, net), 420)
+                if cc.get("_found_facet") is not None:
+                    rec["facet"] = cc["_found_facet"]
             except Exception as e:  # noqa: BLE001  one broken site must not stop the rest
                 code = getattr(getattr(e, "response", None), "status_code", None)
                 busy = code == 429 or isinstance(e, asyncio.TimeoutError)  # site asked us to slow down: not the board's fault
+                if code in (400, 422):
+                    rec.pop("facet", None)  # the remembered India filter may have changed: look it up again next time
                 rec.update(error=f"HTTP {code}" if code else type(e).__name__ + (f": {str(e)[:80]}" if str(e) else ""), fails=rec.get("fails", 0) + (0 if busy else 1))
                 return
         rec.update(ok=stamp(), india=len(rows) if whole or not rec.get("india") else max(len(rows), rec["india"]), fails=0, rules=RULES)
