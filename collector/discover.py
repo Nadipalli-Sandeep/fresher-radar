@@ -89,6 +89,10 @@ def pretty(slug: str) -> str:
 async def discover(names: list[str], known: list[dict], state: dict, net, limit: int = 8000, seconds: float = 300) -> dict:
     now = datetime.now(timezone.utc)
     probe = state.setdefault("probe", {})
+    if state.get("probe_v") != 2:  # Workable was probed with an endpoint that misses most boards: try those again
+        for k in [k for k, v in probe.items() if k.startswith("workable:") and not v.get("exists")]:
+            del probe[k]
+        state["probe_v"] = 2
     found = state.setdefault("discovered", [])
     have = {(c["ats"].replace("-eu", ""), c["slug"].lower()) for c in known} | {(c["ats"], c["slug"].lower()) for c in found}
 
