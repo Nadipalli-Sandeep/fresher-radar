@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 from .sources import READERS
 
-SYSTEMS = ("greenhouse", "lever", "ashby", "smartrecruiters")
+SYSTEMS = ("greenhouse", "lever", "ashby", "smartrecruiters", "workable", "recruitee", "breezy", "bamboohr", "personio")
 RETRY_EMPTY = timedelta(days=30)
 RETRY_MISSING = timedelta(days=90)
 
@@ -61,6 +61,21 @@ async def exists(ats: str, slug: str, net) -> str | None:
             if not d.get("totalFound"):
                 return None
             return ((rows[0].get("company") or {}).get("name") if rows else None) or slug
+        if ats == "workable":
+            d = await net.json(f"https://apply.workable.com/api/v1/widget/accounts/{slug}")
+            return (d.get("name") or slug) if d.get("jobs") else None
+        if ats == "recruitee":
+            d = await net.json(f"https://{slug}.recruitee.com/api/offers/")
+            return slug if d.get("offers") else None
+        if ats == "breezy":
+            d = await net.json(f"https://{slug}.breezy.hr/json")
+            return slug if isinstance(d, list) and d else None
+        if ats == "bamboohr":
+            d = await net.json(f"https://{slug}.bamboohr.com/careers/list")
+            return slug if d.get("result") else None
+        if ats == "personio":
+            t = await net.text(f"https://{slug}.jobs.personio.de/xml")
+            return slug if "<position>" in t else None
     except Exception:  # noqa: BLE001  404 and friends: no such board
         return None
     return None
@@ -71,7 +86,7 @@ def pretty(slug: str) -> str:
     return re.sub(r"[-_]+", " ", s).title()
 
 
-async def discover(names: list[str], known: list[dict], state: dict, net, limit: int = 2000, seconds: float = 240) -> dict:
+async def discover(names: list[str], known: list[dict], state: dict, net, limit: int = 8000, seconds: float = 300) -> dict:
     now = datetime.now(timezone.utc)
     probe = state.setdefault("probe", {})
     found = state.setdefault("discovered", [])
@@ -84,6 +99,8 @@ async def discover(names: list[str], known: list[dict], state: dict, net, limit:
 
     todo = []
     for rank in range(8):  # first the plain name on every system, then the other spellings
+        if rank >= 2 and len(names) > 3000:
+            break  # for very long lists only the two likeliest spellings
         for n in names:
             s = slugs(n)
             if rank >= len(s):
@@ -98,7 +115,7 @@ async def discover(names: list[str], known: list[dict], state: dict, net, limit:
                 todo.append((n, ats, s[rank], key))
     todo = todo[:limit]
     stats = {"tried": 0, "boards": 0, "added": 0}
-    sem = {a: asyncio.Semaphore(12) for a in SYSTEMS}
+    sem = {a: asyncio.Semaphore(16) for a in SYSTEMS}
     stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     async def one(name, ats, slug, key):
@@ -125,3 +142,24 @@ async def discover(names: list[str], known: list[dict], state: dict, net, limit:
         pass
     stats["left"] = max(0, len(todo) - stats["tried"])
     return stats
+
+
+YC_LIST = "https://yc-oss.github.io/api/companies/all.json"
+
+
+async def more_names(state: dict, net) -> list[str]:
+    """Y Combinator's public company list (about 5,000 names), refreshed weekly. Companies with an India
+    presence and those hiring come first, since they are the likeliest to have openings here."""
+    cache = state.get("yc_names") or {}
+    if cache.get("at") and datetime.now(timezone.utc) - when(cache["at"]) < timedelta(days=7):
+        return cache["names"]
+    try:
+        rows = await net.json(YC_LIST)
+    except Exception:  # noqa: BLE001  the list is a bonus; discovery works without it
+        return cache.get("names", [])
+    def rank(x):
+        where = " ".join(map(str, (x.get("regions") or []) + [x.get("all_locations") or ""]))
+        return (0 if "India" in where else 1, 0 if x.get("isHiring") else 1, 0 if x.get("status") == "Active" else 1)
+    names = [x["name"] for x in sorted(rows, key=rank) if x.get("name") and x.get("status") != "Inactive"]
+    state["yc_names"] = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "names": names}
+    return names

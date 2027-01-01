@@ -24,8 +24,9 @@ ROOT = Path(__file__).parents[1]
 UA = "Mozilla/5.0 (compatible; FresherRadar/1.0; personal job search, checks public careers feeds)"
 TARGET_YEAR = 2027
 RULES = 5  # raise this when the rules change, so every description is read again
-LIMITS = {"greenhouse": 6, "ashby": 8, "lever": 6, "smartrecruiters": 8, "workday": 10, "oracle": 8, "eightfold": 2}
-DETAIL_LIMITS = {"workday": 10, "greenhouse": 8, "smartrecruiters": 8, "oracle": 8, "eightfold": 3, "google": 3, "apple": 3, "rippling": 4}
+LIMITS = {"greenhouse": 6, "ashby": 8, "lever": 6, "smartrecruiters": 8, "workday": 10, "oracle": 8, "eightfold": 2,
+          "workable": 6, "recruitee": 6, "breezy": 6, "bamboohr": 6, "personio": 6}
+DETAIL_LIMITS = {"bamboohr": 4, "workday": 10, "greenhouse": 8, "smartrecruiters": 8, "oracle": 8, "eightfold": 3, "google": 3, "apple": 3, "rippling": 4}
 LIST_SHARE = 0.7    # share of the run for reading job lists; descriptions get the rest
 RECHECK = timedelta(days=3)      # re-read a description this often, because employers edit them
 KEEP_UNSEEN = timedelta(hours=72)  # if a site can't be read, its jobs stay this long, marked "not re-checked"
@@ -393,12 +394,14 @@ def main():
         net = Net()
         try:
             if not a.only and not a.no_discover:
+                from .discover import more_names
                 names = json.loads((ROOT / "data/candidates.json").read_text())["names"]
-                d = await discover(names, companies, state, net, seconds=min(240, a.minutes * 60 * 0.1))
+                names += [n for n in await more_names(state, net) if n not in names]
+                d = await discover(names, companies, state, net, seconds=min(300, a.minutes * 60 * 0.12))
                 print("discovery:", json.dumps(d), file=sys.stderr)
                 state["last_discovery"] = d
             everyone = companies + [c for c in state.get("discovered", []) if not a.only]
-            return await run(everyone, state, net, a.minutes - (min(240, a.minutes * 60 * 0.1) / 60 if not a.only and not a.no_discover else 0))
+            return await run(everyone, state, net, a.minutes - (min(300, a.minutes * 60 * 0.12) / 60 if not a.only and not a.no_discover else 0))
         finally:
             await net.client.aclose()
 

@@ -61,5 +61,6 @@ The rules read ordinary English and will sometimes be wrong. Confirm on the empl
 ## Finding more companies by itself
 
 `data/candidates.json` holds about 1,400 company names. Every run tries the likely board names for some of them on
-Greenhouse, Lever, Ashby and SmartRecruiters. Boards that exist and have openings in India are added automatically
+Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Breezy HR, BambooHR and Personio. Y Combinator's public list of
+about 5,000 companies is added automatically each week (India-based and hiring companies first). Boards that exist and have openings in India are added automatically
 (shown as "companies found automatically"). To grow the list, just add names to that file.

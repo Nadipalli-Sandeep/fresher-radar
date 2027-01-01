@@ -138,3 +138,35 @@ def test_workday_old_postings_are_dated_not_new():
     assert _wd_posted("Posted 30+ Days Ago").startswith("~")
     assert not _wd_posted("Posted 3 Days Ago").startswith("~")
     assert _wd_posted("Posted Today") and _wd_posted("nonsense") is None
+
+
+def test_new_hiring_systems_read_india_jobs():
+    import asyncio
+    from collector import sources
+
+    class Fake:
+        def __init__(self, data): self.data = data
+        async def json(self, url, body=None, headers=None): return self.data[url.split("?")[0]]
+        async def text(self, url): return self.data[url]
+
+    wk = Fake({"https://apply.workable.com/api/v1/widget/accounts/acme": {"name": "Acme", "jobs": [
+        {"shortcode": "A1", "title": "Data Science Intern", "url": "https://apply.workable.com/acme/j/A1", "published_on": "2026-12-30",
+         "locations": [{"city": "Bengaluru", "country": "India", "countryCode": "IN"}]},
+        {"shortcode": "A2", "title": "Engineer", "url": "u2", "locations": [{"city": "Berlin", "country": "Germany", "countryCode": "DE"}]}]}})
+    rows, whole = asyncio.run(sources.workable({"slug": "acme"}, wk))
+    assert whole and [r["key"] for r in rows] == ["A1"] and rows[0]["posted"] == "2026-12-30"
+
+    rc = Fake({"https://acme.recruitee.com/api/offers/": {"offers": [
+        {"id": 7, "title": "ML Engineer", "careers_url": "u", "published_at": "2026-12-31 10:00:00 UTC", "locations": [{"city": "Pune", "country_code": "IN"}]}]}})
+    rows, _ = asyncio.run(sources.recruitee({"slug": "acme"}, rc))
+    assert rows and rows[0]["key"] == "7"
+
+    bz = Fake({"https://acme.breezy.hr/json": [{"id": "b1", "name": "Analyst", "url": "u", "published_date": "2026-12-29",
+                                                "location": {"city": "Hyderabad", "country": {"id": "IN", "name": "India"}}}]})
+    rows, _ = asyncio.run(sources.breezy({"slug": "acme"}, bz))
+    assert rows and rows[0]["location"]
+
+    ps = Fake({"https://acme.jobs.personio.de/xml": "<workzag-jobs><position><id>9</id><name>Data Analyst</name><office>Mumbai, India</office>"
+               "<createdAt>2026-12-28T10:00:00+00:00</createdAt><jobDescriptions><jobDescription><name>Role</name><value>SQL</value></jobDescription></jobDescriptions></position></workzag-jobs>"})
+    rows, _ = asyncio.run(sources.personio({"slug": "acme"}, ps))
+    assert rows and rows[0]["key"] == "9"

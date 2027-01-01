@@ -372,7 +372,93 @@ async def rippling_detail(j, net):
     return {"desc": "\n".join(t.get(k) or "" for k in ("role", "company")) if isinstance(t, dict) else str(t), "posted": iso_day(d.get("createdOn"))}
 
 
+# ------------------------------------------------------------------ Workable
+async def workable(c, net):
+    d = await net.json(f"https://apply.workable.com/api/v1/widget/accounts/{c['slug']}?details=true")
+    out = []
+    for j in d.get("jobs") or []:
+        locs = [", ".join(x for x in (l.get("city"), l.get("region"), l.get("country")) if x) for l in j.get("locations") or []] or \
+               [", ".join(x for x in (j.get("city"), j.get("state"), j.get("country")) if x)]
+        codes = [l.get("countryCode") for l in j.get("locations") or []] + [j.get("country_code") or j.get("countryCode")]
+        here = [x for x in locs if in_india(x)]
+        if here or "IN" in codes:
+            out.append(job(j.get("shortcode") or j.get("id") or j["url"], j["title"], "; ".join(here or locs), j.get("url") or j.get("application_url"),
+                           j.get("published_on") or j.get("created_at"), j.get("description"), employer=d.get("name"),
+                           type=j.get("employment_type") or ""))
+    return out, True
+
+
+# ------------------------------------------------------------------ Recruitee
+async def recruitee(c, net):
+    d = await net.json(f"https://{c['slug']}.recruitee.com/api/offers/")
+    out = []
+    for j in d.get("offers") or []:
+        locs = [x.get("name") or ", ".join(y for y in (x.get("city"), x.get("country")) if y) for x in j.get("locations") or []] or [j.get("location") or ""]
+        codes = [x.get("country_code") for x in j.get("locations") or []] + [j.get("country_code")]
+        here = [x for x in locs if in_india(x or "")]
+        if here or "IN" in codes:
+            out.append(job(j["id"], j["title"], "; ".join(here or locs), j.get("careers_url") or j.get("url"), j.get("published_at") or j.get("created_at"),
+                           (j.get("description") or "") + "\n" + (j.get("requirements") or ""), employer=j.get("company_name"),
+                           type=j.get("employment_type_code") or ""))
+    return out, True
+
+
+# ------------------------------------------------------------------ Breezy HR
+async def breezy(c, net):
+    rows = await net.json(f"https://{c['slug']}.breezy.hr/json")
+    out = []
+    for j in rows if isinstance(rows, list) else []:
+        loc = j.get("location") or {}
+        name = loc.get("name") or ", ".join(x for x in (loc.get("city"), (loc.get("state") or {}).get("name") if isinstance(loc.get("state"), dict) else loc.get("state"),
+                                                       (loc.get("country") or {}).get("name") if isinstance(loc.get("country"), dict) else loc.get("country")) if x)
+        code = (loc.get("country") or {}).get("id") if isinstance(loc.get("country"), dict) else None
+        if in_india(name or "", code):
+            out.append(job(j.get("id") or j["url"], j["name"], name, j["url"], j.get("published_date"), employer=j.get("company", {}).get("name") if isinstance(j.get("company"), dict) else None,
+                           type=(j.get("type") or {}).get("name") if isinstance(j.get("type"), dict) else j.get("type") or ""))
+    return out, True
+
+
+# ------------------------------------------------------------------ BambooHR
+async def bamboohr(c, net):
+    d = await net.json(f"https://{c['slug']}.bamboohr.com/careers/list")
+    out = []
+    for j in d.get("result") or []:
+        loc, ats = j.get("location") or {}, j.get("atsLocation") or {}
+        name = ", ".join(x for x in (loc.get("city") or ats.get("city"), loc.get("state") or ats.get("state"), ats.get("country")) if x)
+        if in_india(name, ats.get("countryCode") or ats.get("country")):
+            out.append(job(j["id"], j.get("jobOpeningName") or "", name, f"https://{c['slug']}.bamboohr.com/careers/{j['id']}", None,
+                           detail=f"https://{c['slug']}.bamboohr.com/careers/{j['id']}/detail", type=j.get("employmentStatusLabel") or ""))
+    return out, True
+
+
+async def bamboohr_detail(j, net):
+    d = (await net.json(j["detail"])).get("result") or {}
+    o = d.get("jobOpening") or {}
+    return {"desc": o.get("description"), "posted": iso_day(o.get("datePosted"))}
+
+
+# ------------------------------------------------------------------ Personio
+async def personio(c, net):
+    import xml.etree.ElementTree as ET
+    out = []
+    for host in (f"https://{c['slug']}.jobs.personio.de/xml", f"https://{c['slug']}.jobs.personio.com/xml"):
+        try:
+            root = ET.fromstring(await net.text(host))
+        except Exception:  # noqa: BLE001  try the other domain
+            continue
+        for p in root.iter("position"):
+            g = lambda k: (p.findtext(k) or "").strip()  # noqa: E731
+            offices = [g("office")] + [o.text or "" for o in p.iter("additionalOffice")]
+            here = [x for x in offices if in_india(x)]
+            if here:
+                desc = "\n".join((d.findtext("name") or "") + "\n" + (d.findtext("value") or "") for d in p.iter("jobDescription"))
+                out.append(job(g("id"), g("name"), "; ".join(here), f"{host[:-4]}job/{g('id')}", g("createdAt"), desc, type=g("employmentType")))
+        return out, True
+    raise RuntimeError("no Personio board")
+
+
 READERS = {"greenhouse": greenhouse, "lever": lever, "lever-eu": lever, "ashby": ashby, "smartrecruiters": smartrecruiters, "workday": workday,
-           "oracle": oracle, "eightfold": eightfold, "amazon": amazon, "google": google, "rippling": rippling, "apple": apple}
+           "oracle": oracle, "eightfold": eightfold, "amazon": amazon, "google": google, "rippling": rippling, "apple": apple,
+           "workable": workable, "recruitee": recruitee, "breezy": breezy, "bamboohr": bamboohr, "personio": personio}
 DETAILS = {"greenhouse": greenhouse_detail, "smartrecruiters": smartrecruiters_detail, "workday": workday_detail, "oracle": oracle_detail,
-           "eightfold": eightfold_detail, "google": google_detail, "apple": apple_detail, "rippling": rippling_detail}
+           "eightfold": eightfold_detail, "google": google_detail, "apple": apple_detail, "rippling": rippling_detail, "bamboohr": bamboohr_detail}
