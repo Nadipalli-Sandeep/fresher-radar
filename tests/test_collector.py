@@ -131,3 +131,10 @@ def test_discovery_board_names():
     assert slugs("Urban Company")[:2] == ["urbancompany", "urban-company"]
     assert "sarvam" in slugs("Sarvam AI")
     assert slugs("D. E. Shaw")[0] == "deshaw"
+
+
+def test_workday_old_postings_are_dated_not_new():
+    from collector.sources import _wd_posted
+    assert _wd_posted("Posted 30+ Days Ago").startswith("~")
+    assert not _wd_posted("Posted 3 Days Ago").startswith("~")
+    assert _wd_posted("Posted Today") and _wd_posted("nonsense") is None

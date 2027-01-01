@@ -153,10 +153,10 @@ def due(c, info, t):
     if c["tier"] == 1 or info.get("ok") and info.get("india") and info.get("rules") != RULES:
         return True
     last = when(info.get("tried"))
-    if info.get("fails", 0) >= 3:
-        gap = 72
-    elif info.get("error") == "HTTP 429":
+    if info.get("error") == "HTTP 429":
         gap = 1  # the site was only busy: try again next run
+    elif info.get("fails", 0) >= 3:
+        gap = 72
     elif info.get("error"):
         gap = 8
     elif info.get("india"):
@@ -173,8 +173,13 @@ async def run(companies, state, net, minutes=40, max_details=15000):
     first_run = not jobs
     sem = {k: asyncio.Semaphore(v) for k, v in LIMITS.items()}
     one = asyncio.Semaphore(4)
-    todo = sorted((c for c in companies if due(c, info.get(company_key(c), {}), t)), key=lambda c: (c["tier"], when(info.get(company_key(c), {}).get("tried"))))
+    todo = sorted((c for c in companies if due(c, info.get(company_key(c), {}), t)), key=lambda c: (c["tier"], when(info.get(company_key(c), {}).get("ok"))))  # least recently read first
     found, complete, seen = {}, set(), set()
+    prev_ok = {k: v.get("ok") for k, v in info.items()}
+    for j in jobs.values():  # one-time repair: Workday always gives a posting date, so never date its jobs by first sight
+        if not j.get("posted") and j.get("src", "").startswith("workday:"):
+            j["baseline"] = True
+    ghosts = state.setdefault("ghosts", {})  # jobs removed earlier: id -> first_seen, so they never come back as "new"
 
     async def check(c):
         k = company_key(c)
@@ -233,13 +238,24 @@ async def run(companies, state, net, minutes=40, max_details=15000):
             if quick["verdict"] == "no" or quick["field"] == "other" and not STUDENT_TITLE.search(r["title"]):
                 jobs.pop(jid, None)
                 continue
-            j = old or {"id": jid, "first_seen": stamp(), **({"baseline": True} if first_run or not info[k].get("seen_before") else {})}
+            if not old:
+                ghost = ghosts.pop(jid, None)
+                fresh = not first_run and info[k].get("seen_before") and prev_ok.get(k) and t - when(prev_ok[k]) < timedelta(hours=36)
+                j = {"id": jid, "first_seen": ghost or stamp(), **({} if fresh and not ghost else {"baseline": True})}
+            else:
+                j = old
             j.update(title=r["title"], url=r["url"] if not old else j.get("url") or r["url"], src=k, last_seen=stamp(),
                      company=c["name"] if c["tier"] == 1 and not bad else (info[k].get("name") or pretty(c["name"])),
                      tags=c["tags"] if not bad else [], tier=c["tier"])
             if not old or not j.get("location"):
                 j["location"] = r["location"]
-            j["posted"] = j.get("posted_exact") or r["posted"] or j.get("posted")
+            p_new = r["posted"] or None
+            if p_new and p_new.startswith("~"):  # "30+ days ago": an upper bound, keep the earliest seen
+                j["posted_approx"] = True
+                p_new = min(p_new[1:], (j.get("posted") or p_new[1:]))
+            elif p_new:
+                j.pop("posted_approx", None)
+            j["posted"] = j.get("posted_exact") or p_new or j.get("posted")
             j["_type"], j["_level"] = r["type"], r["level"]
             if r["deadline"]:
                 j["deadline"] = r["deadline"]
@@ -302,11 +318,18 @@ async def run(companies, state, net, minutes=40, max_details=15000):
         board = info.get(j["src"], {})
         # A job unseen for 3 days is dropped only if its board couldn't be read either; on a short read older
         # postings aren't listed, and the next full read of that board decides whether they are gone.
-        stale = t - when(j["last_seen"]) > KEEP_UNSEEN and not (board.get("ok") and t - when(board["ok"]) < KEEP_UNSEEN and t - when(board.get("full")) < KEEP_UNSEEN)
+        unseen = t - when(j["last_seen"])
+        # A board that couldn't be read says nothing about its jobs: keep them (up to 3 weeks). Jobs missing from
+        # a full read are handled by `gone` above.
+        stale = unseen > timedelta(days=21) or unseen > KEEP_UNSEEN and board.get("ok") and t - when(board["ok"]) < timedelta(hours=24) and t - when(board.get("full")) < KEEP_UNSEEN
         late = j.get("deadline") and j["deadline"][:10] < today
         if gone or stale or late or j.get("verdict") == "no" and stale:
+            ghosts[jid] = j.get("first_seen")
             del jobs[jid]
             closed += 1
+    for g, fs in list(ghosts.items()):
+        if t - when(fs) > timedelta(days=60):
+            del ghosts[g]
     stats.update(checked=len(todo), ok=len(found), closed=closed, jobs=len(jobs), seconds=round(time.monotonic() - t0), waiting=max(0, len(need) - stats["details"] - stats["detail_errors"]), busy=getattr(net, "busy", 0))
     state["last_run"] = {"at": stamp(), **stats}
     return stats
@@ -331,7 +354,7 @@ SKILLS = [("Python", r"\bpython\b"), ("C++", r"\bc\+\+"), ("Java", r"\bjava\b"),
 
 
 def publish(companies, manual, state, out: Path):
-    keep = ("id", "title", "company", "location", "url", "posted", "first_seen", "last_seen", "deadline", "verdict", "reason", "evidence", "kind", "field", "flags", "read", "pay", "skills", "tags", "tier", "baseline")
+    keep = ("id", "title", "company", "location", "url", "posted", "posted_approx", "first_seen", "last_seen", "deadline", "verdict", "reason", "evidence", "kind", "field", "flags", "read", "pay", "skills", "tags", "tier", "baseline")
     jobs = [{k: j[k] for k in keep if j.get(k) not in (None, [], "", False)} for j in state["jobs"].values() if j.get("verdict") != "no"]
     jobs.sort(key=lambda j: j.get("posted") or j["first_seen"][:10], reverse=True)
     rows = []

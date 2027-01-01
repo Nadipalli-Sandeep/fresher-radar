@@ -68,7 +68,7 @@ function card(j, same = []) {
   return el("article", { className: "job" },
     el("p", { className: "co", textContent: j.company }),
     el("h3", {}, el("a", { href: j.url, target: "_blank", rel: "noopener", textContent: j.title })),
-    el("p", { className: "meta", textContent: [KIND[j.kind], j.location, posted ? `Posted ${fmt(posted)}` : j.baseline ? "Posting date not given" : `First seen ${fmt(new Date(j.first_seen))}`, j.pay && payText(j.pay)].filter(Boolean).join(" · ") }),
+    el("p", { className: "meta", textContent: [KIND[j.kind], j.location, posted ? (j.posted_approx ? "Posted over 30 days ago" : `Posted ${fmt(posted)}`) : j.baseline ? "Posting date not given" : `First seen ${fmt(new Date(j.first_seen))}`, j.pay && payText(j.pay)].filter(Boolean).join(" · ") }),
     due && el("p", { className: "meta due", textContent: left === 0 ? "Closes today" : left === 1 ? "Closes tomorrow" : `Closes ${fmt(due)}` }),
     el("p", { className: "why" }, el("span", { className: `chip ${j.verdict}`, textContent: { yes: "Looks eligible", maybe: "Check first", unlikely: "Probably needs experience" }[j.verdict] }), j.reason, (j.flags || []).map(x => ` · ${x}`)),
     quote && el("p", { className: "ev", textContent: `From the posting: “${j.evidence}”` }),

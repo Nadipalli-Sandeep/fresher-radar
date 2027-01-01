@@ -142,13 +142,18 @@ def _find_india(facets, parent=None):
 
 
 def _wd_posted(text):
+    """Workday says "Posted Today", "Posted 3 Days Ago" or "Posted 30+ Days Ago". The last becomes a date
+    31 days back, marked approximate with a leading "~", so such jobs never look new."""
     from datetime import datetime, timedelta, timezone
     t = (text or "").lower()
     n = 0 if "today" in t else 1 if "yesterday" in t else None
     m = re.search(r"(\d+)(\+?) days? ago", t)
-    if m and not m.group(2):
-        n = int(m.group(1))
-    return (datetime.now(timezone.utc) - timedelta(days=n)).strftime("%Y-%m-%d") if n is not None else None
+    if m:
+        n = int(m.group(1)) + (1 if m.group(2) else 0)
+    if n is None:
+        return None
+    d = (datetime.now(timezone.utc) - timedelta(days=n)).strftime("%Y-%m-%d")
+    return "~" + d if m and m.group(2) else d
 
 
 async def workday(c, net):
@@ -244,7 +249,7 @@ async def eightfold(c, net):
         start += len(rows)
         if not rows or start >= count:
             return out, True
-        if start >= 500:
+        if start >= 2000:
             return out, False
 
 
